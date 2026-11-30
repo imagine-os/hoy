@@ -15,7 +15,8 @@ const sdkPath = 'https://connect.facebook.net/en_US/fbevents.js';
 const configPath = 'https://connect.facebook.net/signals/config/'+pixel;
 const sdk = await readFile(process.env.HOY_META_LOCAL_SDK);
 const vendorConfig = await readFile(process.env.HOY_META_LOCAL_CONFIG);
-const defer = false;
+// QA only: isolate an event queued during SDK/config startup from one sent after startup.
+const defer = true;
 const script = `(() => {
   const go = document.querySelector('#allow');
   go.addEventListener('click', () => {
