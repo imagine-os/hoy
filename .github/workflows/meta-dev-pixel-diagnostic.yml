@@ -1,0 +1,33 @@
+name: HOY development Pixel diagnostic
+on:
+  pull_request:
+    paths:
+      - 'scripts/meta-home/dev-pixel-clean-origin.mjs'
+      - '.github/workflows/meta-dev-pixel-diagnostic.yml'
+permissions:
+  contents: read
+jobs:
+  clean-origin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Fetch official browser assets without credentials
+        run: |
+          curl -fSs --max-time 20 https://connect.facebook.net/en_US/fbevents.js -o "$RUNNER_TEMP/meta-sdk.js"
+          curl -fSs --max-time 20 https://connect.facebook.net/signals/config/2139696006940448 -o "$RUNNER_TEMP/meta-config.js"
+          sha256sum "$RUNNER_TEMP/meta-sdk.js" "$RUNNER_TEMP/meta-config.js"
+      - name: Inspect requests without sending an event
+        run: |
+          export HOY_META_LOCAL_SDK="$RUNNER_TEMP/meta-sdk.js"
+          export HOY_META_LOCAL_CONFIG="$RUNNER_TEMP/meta-config.js"
+          node scripts/meta-home/dev-pixel-clean-origin.mjs
+        env:
+          CHROMIUM_PATH: /usr/bin/google-chrome
