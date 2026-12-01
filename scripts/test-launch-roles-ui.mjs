@@ -158,22 +158,31 @@ try {
     // member's lifetime value are income (`revenue.read`); reception sees neither, and its expense page has no ledger.
     // The fake Company OS has no payments, so the takings tile would read "$ 0": any "$ <digit>" on the home counts as a
     // money total (the admin check below shows the tile does render one). The fake answers every person query with the
-    // caller's own row, so the member page opened is per_front_desk's (the tile depends on the capability, not the person).
+    // caller's own row, so the member page opened is the caller's own (per_front_desk, per_admin): the tile depends on
+    // the capability, not the person. A customer's page would need a new fixture.
     if (role === 'front_desk') {
       await go(page, '/staff'); await page.waitForTimeout(800);
       const home = await page.locator('main').innerText();
-      check('front_desk: Q-13 the staff home shows no money total', !/\$\s?\d/.test(home), home.match(/\$\s?\d[\d.]*/)?.[0]);
+      // The screen is there first: reception (payments.read, no revenue.read) sees the payments waiting for review.
+      check('front_desk: Q-13 the staff home shows the payments waiting for review (Pagos por revisar)', /Pagos por revisar/i.test(home), home.slice(0, 300));
+      check('front_desk: Q-13 the staff home shows no money total', /Pagos por revisar/i.test(home) && !/\$\s?\d/.test(home), home.match(/\$\s?\d[\d.]*/)?.[0]);
       const at = await go(page, '/admin/crm/per_front_desk'); await page.waitForTimeout(800);
       const crm = await page.locator('main').innerText();
       const ltv = crm.match(/Valor total \(LTV\)\s*\n\s*([^\n]+)/i)?.[1]?.trim() ?? '';
       check('front_desk: Q-13 a member\'s page shows the lifetime value as —', at === '/admin/crm/per_front_desk' && ltv === '—', `${at} ${JSON.stringify(ltv)} ${JSON.stringify(crm.slice(0, 400))}`);
-      const exp = await go(page, '/staff/expense'); await page.waitForTimeout(800);
+      const exp = await go(page, '/staff/expense');
+      const form = await page.locator('[data-desk-expense-form]').waitFor({ timeout: 10000 }).then(() => true, () => false);
       const expText = await page.locator('main').innerText();
-      check('front_desk: Q-13 S-11 the expense page shows no table and no Total', exp === '/staff/expense' && (await page.locator('main table, main [role="table"]').count()) === 0 && !/Total/.test(expText), exp);
+      check('front_desk: Q-13 S-11 the expense page (its form shown) has no table and no Total', exp === '/staff/expense' && form && (await page.locator('main table, main [role="table"]').count()) === 0 && !/Total/.test(expText), exp);
     }
     if (role === 'admin') {
       await go(page, '/staff'); await page.waitForTimeout(800);
       check('admin: Q-13 administration sees today\'s takings on the staff home (a money total)', /\$\s?\d/.test(await page.locator('main').innerText()));
+      // The positive side of the lifetime-value tile: the same member page (the row the fake serves for this login).
+      const at = await go(page, '/admin/crm/per_admin'); await page.waitForTimeout(800);
+      const crm = await page.locator('main').innerText();
+      const ltv = crm.match(/Valor total \(LTV\)\s*\n\s*([^\n]+)/i)?.[1]?.trim() ?? '';
+      check('admin: Q-13 a member\'s page shows the lifetime value as a money value', at === '/admin/crm/per_admin' && /^\$\s?\d/.test(ltv), `${at} ${JSON.stringify(ltv)} ${JSON.stringify(crm.slice(0, 300))}`);
       await go(page, '/admin');
       await page.waitForTimeout(800);
       const tile = await page.locator('[data-members-tile]').first().innerText().catch(() => '');

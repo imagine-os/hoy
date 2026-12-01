@@ -71,6 +71,10 @@ try {
       await dp.goto(`${prod.base}/#${path}`); await dp.waitForTimeout(1500);
       const top = `/${path.split('/')[1]}`;
       check(`production: SW-06 ${planted ? 'a planted publicDocuments list does not open' : 'a visitor cannot open'} ${path}`, !route(dp).startsWith(top), route(dp));
+      // …and no manual or docs viewer is on the page (ManualPage, DecisionsPage, SourcesPage: .manual-main; DocsBrowser:
+      // .docs-main, .docs-side).
+      const viewer = await dp.locator('.manual-main, .docs-main, .docs-side').count();
+      check(`production: SW-06 no manual or docs viewer renders for ${path}`, viewer === 0, `${viewer} element(s)`);
       await dctx.close();
     }
     await prod.close();
