@@ -2,7 +2,9 @@
 // (VITE_HOY_BUILD=production): each role signs in through a fake Clerk, Company OS `/me` (faked here, fictional people)
 // gives it its role key, and it must land on its home, see its own menu, and be refused another role's screens. A
 // visitor (public) gets the website and is sent to sign-in from private pages. The customer home shows the active
-// pack and the admin dashboard counts customers with an active pack (memberships → packs, R-05).
+// pack and the admin dashboard counts customers with an active pack (memberships → packs, R-05). Q-13: reception sees no
+// money total on its home, no member's lifetime value, no expense ledger or totals, and is refused Finance; the staff
+// home shows administration today's takings.
 // Client checks shape the screens; Company OS and the Hoy server enforce access. The review build (demo users,
 // MockProvider) is not tested here (owner 2026-12-01: CI tests the production build only).
 // Run: npm run build:production && node scripts/test-launch-roles-ui.mjs   (QA_PROD_DIST=<dir> to test another dir)
@@ -31,7 +33,7 @@ const ROLES = {
   super_admin: { keys: ['super_admin'], superAdmin: true, home: '/admin', opens: ['/admin/settings', '/staff/checkin', '/teach', '/dev', '/admin/finance'], refused: [] },
   admin: { keys: ['administrator', 'super_admin'], superAdmin: true, home: '/admin', opens: ['/admin/settings', '/staff/checkin', '/teach'], refused: ['/dev', '/app'] },
   coordinator: { keys: ['booking_manager'], home: '/staff', opens: ['/staff/checkin', '/admin/crm', '/teach'], refused: ['/admin/finance', '/staff/expense', '/app', '/dev'] },
-  front_desk: { keys: ['front_desk'], home: '/staff', opens: ['/staff/checkin', '/staff/expense'], refused: ['/admin/settings', '/admin', '/teach', '/app'] },
+  front_desk: { keys: ['front_desk'], home: '/staff', opens: ['/staff/checkin', '/staff/expense'], refused: ['/admin/settings', '/admin', '/teach', '/app', '/admin/finance', '/admin/finance/expenses'] },
   finance: { keys: ['treasurer'], home: '/admin', opens: ['/admin/finance'], refused: ['/staff/checkin', '/staff/expense', '/app', '/dev'] },
   teacher: { keys: ['coach'], home: '/teach', opens: [], refused: ['/staff/checkin', '/admin', '/admin/finance', '/dev'] },
   maintenance: { keys: ['maintenance'], home: '/staff', opens: [], refused: ['/admin', '/staff/checkin', '/admin/finance', '/app'] },
@@ -152,7 +154,26 @@ try {
       check('C-01 the customer home shows the active pack: classes left and expiry (from credits, not memberships)', /8/.test(card) && /31/.test(card) && /dic/i.test(card), card);
       check('C-01 the home does not tell a pack holder they have no package', !/Aún no tienes paquete/.test(await page.locator('main').innerText()));
     }
+    // Q-13 on the production build (owner 2026-12-01: these were checked on the review build only). Today's takings and a
+    // member's lifetime value are income (`revenue.read`); reception sees neither, and its expense page has no ledger.
+    // The fake Company OS has no payments, so the takings tile would read "$ 0": any "$ <digit>" on the home counts as a
+    // money total (the admin check below shows the tile does render one). The fake answers every person query with the
+    // caller's own row, so the member page opened is per_front_desk's (the tile depends on the capability, not the person).
+    if (role === 'front_desk') {
+      await go(page, '/staff'); await page.waitForTimeout(800);
+      const home = await page.locator('main').innerText();
+      check('front_desk: Q-13 the staff home shows no money total', !/\$\s?\d/.test(home), home.match(/\$\s?\d[\d.]*/)?.[0]);
+      const at = await go(page, '/admin/crm/per_front_desk'); await page.waitForTimeout(800);
+      const crm = await page.locator('main').innerText();
+      const ltv = crm.match(/Valor total \(LTV\)\s*\n\s*([^\n]+)/i)?.[1]?.trim() ?? '';
+      check('front_desk: Q-13 a member\'s page shows the lifetime value as —', at === '/admin/crm/per_front_desk' && ltv === '—', `${at} ${JSON.stringify(ltv)} ${JSON.stringify(crm.slice(0, 400))}`);
+      const exp = await go(page, '/staff/expense'); await page.waitForTimeout(800);
+      const expText = await page.locator('main').innerText();
+      check('front_desk: Q-13 S-11 the expense page shows no table and no Total', exp === '/staff/expense' && (await page.locator('main table, main [role="table"]').count()) === 0 && !/Total/.test(expText), exp);
+    }
     if (role === 'admin') {
+      await go(page, '/staff'); await page.waitForTimeout(800);
+      check('admin: Q-13 administration sees today\'s takings on the staff home (a money total)', /\$\s?\d/.test(await page.locator('main').innerText()));
       await go(page, '/admin');
       await page.waitForTimeout(800);
       const tile = await page.locator('[data-members-tile]').first().innerText().catch(() => '');

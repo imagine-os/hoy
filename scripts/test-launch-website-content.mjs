@@ -1,6 +1,7 @@
 // SW-01 — "Home, philosophy, methods, today's classes, teachers, plans and contact load without errors and match
 // Content", on the PRODUCTION build (built here unless QA_PROD_DIST is set; external requests blocked, no Company OS
-// behind it). Loads each public page in Spanish and English: no page error, no missing string key (⟨…⟩). In Spanish,
+// behind it). Loads each public page in Spanish and English: no page error, no console error other than a failed network
+// request, no missing string key (⟨…⟩). In Spanish,
 // the approved copy from reference/uploads/WEBSITE_MODIF.md (Lorena Medina, 2026-10-01) that does not depend on live
 // data: hero, philosophy, the seven classes with their keywords, the contact data (tenant.ts). The teachers, the prices
 // and the timetable come live from Company OS in production, so this script does not check them. Then: no sign-in
@@ -54,6 +55,9 @@ try {
       const page = await ctx.newPage();
       const errors = [];
       page.on('pageerror', (e) => errors.push(e.message));
+      // Console errors count too, except network ones (no Company OS behind this build: its reads fail by design).
+      const consoleErrors = [];
+      page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_FAILED|net::/.test(m.text())) consoleErrors.push(m.text()); });
       // textContent, not innerText: FAQ answers sit in collapsed sections.
       const read = async (path, all = false) => {
         await page.goto(`${prod.base}/#${path}`); await page.locator('.site-main').waitFor();
@@ -64,10 +68,10 @@ try {
       // Every public page loads without a page error and shows no missing string key; in Spanish, the approved copy
       // that does not depend on live data (prices, teachers and the timetable come from Company OS in production).
       for (const [name, { path, must }] of Object.entries(PAGES)) {
-        const before = errors.length;
+        const before = errors.length, beforeConsole = consoleErrors.length;
         await read(path);
         const text = await page.locator('body').innerText();
-        check(`production ${lang} ${name} (${path}) loads without a page error`, errors.length === before, errors.slice(before).join(' | '));
+        check(`production ${lang} ${name} (${path}) loads without a page error or a console error (network errors aside)`, errors.length === before && consoleErrors.length === beforeConsole, [...errors.slice(before), ...consoleErrors.slice(beforeConsole)].join(' | '));
         check(`production ${lang} ${name}: no missing string keys`, !/⟨[^⟩]+⟩/.test(text), (text.match(/⟨[^⟩]+⟩/g) ?? []).slice(0, 5).join(', '));
         if (lang !== 'es' || must.length === 0) continue;
         const missing = must.filter((m) => !fold(text).includes(fold(m)));

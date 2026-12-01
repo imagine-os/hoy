@@ -1,7 +1,8 @@
 // H-8 website rows on the PRODUCTION build (browser, external requests blocked; built here unless QA_PROD_DIST is set):
 //  the review tools are hidden (no version picker, ?version=archive ignored, no testing-hub or version-history link, no
 //  concept-imagery note), the root shows Coming Soon by default (SW-08) and a visitor's localStorage cannot flip go-live,
-//  the manual does not exist (SW-06, H-2), and no sign-in prompt replaces the timetable (lane F: signed out, the site
+//  the manual and the docs do not exist for a visitor, a planted publicDocuments list opens nothing, and the public site
+//  links to no internal document (SW-06, H-2), and no sign-in prompt replaces the timetable (lane F: signed out, the site
 //  reads the live timetable; test-website-signed-out-live.mjs proves it behind the real Hoy server).
 // The rows on the review build (SW-02 to SW-08 with the browser-local mock) are not tested here (owner 2026-12-01: CI
 // tests the production build only).
@@ -49,6 +50,9 @@ try {
     await hp.goto(`${prod.base}/#/site`); await hp.locator('.site-main').waitFor(); await hp.waitForTimeout(800);
     const agenda = await hp.locator('.sanctuary-agenda').innerText();
     check('production: the signed-out home agenda has no sign-in prompt', !agenda.includes(promptText), agenda);
+    // SW-06 (owner 2026-12-01: checked on the review build only until now). Hash routes and the site's real paths both.
+    const internal = await hp.locator('a[href*="#/manual"], a[href*="#/docs"], a[href^="/manual"], a[href^="/docs"]').count();
+    check('production: SW-06 the public website links to no internal document', internal === 0, `${internal} links`);
     await hctx.close(); await pctx.close();
     const tctx = await newContext(browser, { launch: { siteLive: true, publicDocuments: ['/manual'] } });
     const tp = await tctx.newPage();
@@ -57,7 +61,19 @@ try {
     // H-2: the production build has no manual or docs at all (not in the bundle, no route), so nothing can open them.
     await tp.goto(`${prod.base}/#/manual`); await tp.waitForTimeout(1500);
     check('production: the manual does not exist, whatever a visitor\'s localStorage says', !route(tp).startsWith('/manual'), route(tp));
-    await tctx.close(); await prod.close();
+    await tctx.close();
+    // SW-06: a signed-out visitor opening a manual chapter or the docs meets what /manual meets (no such page), and a
+    // planted publicDocuments list (retired, owner 2026-11-01) opens nothing.
+    for (const [path, planted] of [['/manual/decisions', null], ['/docs/changelog', null], ['/docs', ['/manual/decisions', '/manual', '/docs']]]) {
+      const dctx = await newContext(browser, planted ? { launch: { publicDocuments: planted } } : {});
+      const dp = await dctx.newPage();
+      dp.on('pageerror', (e) => errors.push(`prod ${path}: ${e.message}`));
+      await dp.goto(`${prod.base}/#${path}`); await dp.waitForTimeout(1500);
+      const top = `/${path.split('/')[1]}`;
+      check(`production: SW-06 ${planted ? 'a planted publicDocuments list does not open' : 'a visitor cannot open'} ${path}`, !route(dp).startsWith(top), route(dp));
+      await dctx.close();
+    }
+    await prod.close();
   }
 } finally {
   check('no page threw while testing the website rows', errors.length === 0, errors.join(' | '));
