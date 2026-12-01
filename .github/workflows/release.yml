@@ -185,7 +185,7 @@ jobs:
       - name: Bundle (server + built frontend, secret scan)
         run: node server/make-bundle.mjs "$RUNNER_TEMP/web"
       # The Auth checks areas, as on a pull request: the browser checks read the production build from QA_PROD_DIST
-      # (with its private docs pack beside it), the website checks also read the review build in dist/.
+      # (with its private docs pack beside it). No area check reads the review build in dist/ any more (2026-12-01).
       - name: Review build (for the area checks)
         if: steps.mode.outputs.mode == 'areas' || steps.mode.outputs.mode == 'all'
         run: cp -R dist "$RUNNER_TEMP/prod" && cp -R dist-private "$RUNNER_TEMP/prod-private" && npm run build
