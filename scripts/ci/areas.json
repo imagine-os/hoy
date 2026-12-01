@@ -45,7 +45,8 @@
     "src/**/*.d.ts",
     "scripts/*-harness.{tsx,html}",
     "scripts/move-private-settings.ts",
-    "scripts/test-{holidays,hours,subscriptions,subscription-calendar,contact-map,clean-hub,reschedule-cutoff,template-tests}.mjs"
+    "scripts/test-{holidays,hours,subscriptions,subscription-calendar,contact-map,clean-hub,reschedule-cutoff,template-tests}.mjs",
+    ".github/workflows/*.yml"
   ],
   "ignore": [
     "AGENTS.md",
@@ -54,7 +55,6 @@
     ".github/pull_request_template.md",
     ".github/playbook-entry.sha256",
     ".github/workflows/playbook-check.yml",
-    ".github/workflows/*.yml",
     "scripts/check-agent-entry.sh",
     ".claude/**",
     "scripts/customer-cancel-harness.tsx",

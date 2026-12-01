@@ -2,12 +2,14 @@ name: Auth checks
 # Sign-in, sign-up and sign-out on every pull request and on every push to main (owner, 30 Oct 2026: these flows kept breaking on
 # the test environment). Not muted with the launch QA workflows.
 #
-#   fake-clerk   the fast job: the production build on a fake Clerk (scripts/fixtures/fake-clerk.js) and a fake Company OS:
-#                the plan, install, the production build and every node-level check (identity, roles, the launch
-#                routes, what the production build ships, the release and CI wiring).
-#   areas        the browser checks (17 scripts, scripts/ci/areas.json): a matrix of 4 parallel jobs (areas.json
-#                shards), each with its own plan, install and production build. Pull request CI within 8 minutes
-#                (owner, 2026-12-01): every job that runs on a pull request has timeout-minutes 8.
+#   fake-clerk   the fast job (no browser): the plan, install, the production build, the spacing and manual lints and
+#                every node-level check (identity, roles, the launch routes, what the production build ships, the
+#                release and CI wiring).
+#   areas        the browser checks on the production build, a fake Clerk (scripts/fixtures/fake-clerk.js) and a fake
+#                Company OS: 17 scripts (scripts/ci/areas.json) in a matrix of parallel jobs, one per areas.json shards
+#                item, each with its own plan, install and production build; named areas (1), areas (2), …
+#                Auth checks finishes within 8 minutes (owner, 2026-12-01): each of its jobs that runs on a pull
+#                request has timeout-minutes 8.
 #   real-clerk   the same production build against the REAL Clerk development instance (the test environment's keys)
 #                and a fake Company OS: what only the real clerk-js does. Its Clerk test users are deleted at the end;
 #                nothing is written to any database.
@@ -28,25 +30,25 @@ name: Auth checks
 #
 # CI by area (Company OS tools/ci v3, playbook E14): each job first plans what the pull request touches
 # (scripts/ci/affected-areas.mjs, scripts/ci/areas.json), then:
-#   none   only agent and playbook files, other workflows' files, or harnesses and checks only other QA workflows run:
-#          nothing else runs
-#   fast   CSS, docs, comms templates or a node-level check only: the fast job (install, the production build with its
-#          typecheck, every node-level check); the areas jobs plan an empty share and stop before installing
+#   none   only agent and playbook files, or harnesses and checks only other QA workflows run: nothing else runs
+#   fast   CSS, docs, comms templates, a node-level check or another workflow's file (test-release-wiring.mjs reads
+#          every workflow) only: the fast job (install, the production build with its typecheck, the lints, every
+#          node-level check); the areas jobs plan an empty share and stop before installing
 #   areas  a browser check's own file or a public asset: fast, and each areas job runs its share of that area's
 #          browser checks (scripts/ci/run-areas.mjs --shard)
 #   areas  also TypeScript under src/ that only module pages import (v2: classified by its importers, the graph in
 #          areas.json): the browser checks of the areas whose modules reach it
 #   all    TypeScript the app shell (src/app, src/main.tsx) or sign-in (src/auth) reaches, server/, package.json,
 #          this workflow, Cut release, the deploy workflows, pages.yml, any unknown file: fast, then every browser check,
-#          split over the 4 areas jobs. The walk sees every import or the areas test fails (graphProblems in
+#          split over the areas jobs. The walk sees every import or the areas test fails (graphProblems in
 #          scripts/test-ci-areas.mjs).
 # Each areas job repeats about two minutes of setup; that buys the 8-minute limit (shards.budgetSeconds 330 plus
 # setup). Re-measure and move scripts between jobs in shards when run-areas warns that a job ran over its budget.
 # A push to main runs the fast job only (mode fast; the areas jobs do not run on push). Cut release runs the fast
 # checks plus every area changed since the last verified release, in one job, on the exact commit it tags.
-# Auth checks does not build or test the review build (the npm build script without :production, owner 2026-12-01):
-# pages.yml builds and deploys it on push to main, and no pull request check covers it, not even that it compiles. The
-# spacing and manual lints ran inside that build, so pull requests no longer run them either.
+# Auth checks does not build or check the review build (the npm build script without :production, owner 2026-12-01):
+# pages.yml builds and deploys it on push to main, and Auth checks no longer checks that it compiles. The spacing and
+# manual lints that ran inside that build run as steps of the fast job.
 #
 # Muted 2026-10-30: real-clerk runs only by hand (Run workflow) until it passes. Its last run got past Clerk's
 # CAPTCHA but Clerk refused the code step: POST /v1/client/sign_ups/<id>/prepare_verification → 400
@@ -116,6 +118,7 @@ jobs:
         run: |
           if [ "$EVENT_NAME" = push ]; then
             echo "mode=fast" >> "$GITHUB_OUTPUT"
+            echo "areas=[]" >> "$GITHUB_OUTPUT"
           else
             node scripts/ci/affected-areas.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
           fi
@@ -128,6 +131,15 @@ jobs:
       - name: Production build
         if: steps.plan.outputs.mode != 'none'
         run: npm run build:production && cp -R dist "$RUNNER_TEMP/prod" && cp -R dist-private "$RUNNER_TEMP/prod-private"
+      # The lints that ran inside the review build's build script: the spacing baseline (exits 1 above
+      # scripts/spacing-baseline.json) and the operations manual's rules (docs/ops-manual/lint-baseline.json). They read
+      # sources only, nothing the builds generate.
+      - name: Spacing lint (raw spacing at or under its baseline)
+        if: steps.plan.outputs.mode != 'none'
+        run: node scripts/spacing-lint.mjs --report
+      - name: Manual lint (the operations manual's rules)
+        if: steps.plan.outputs.mode != 'none'
+        run: node scripts/manual-lint.mjs
       # Node-level checks (about 35 s together): every pull request that touches anything a check reads runs them.
       # They run on the production build in dist/.
       - name: Identity rules
@@ -250,7 +262,7 @@ jobs:
     # run-areas.mjs --plan for its share, and stops before installing when the share is empty (mode none or fast, or no
     # chosen script in this job). The browser checks read the production build from QA_PROD_DIST, with its private
     # docs pack beside it.
-    name: areas (job ${{ matrix.shard }} of 4)
+    name: areas (${{ matrix.shard }})
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -277,6 +289,7 @@ jobs:
         run: |
           if [ "$EVENT_NAME" = push ]; then
             echo "mode=fast" >> "$GITHUB_OUTPUT"
+            echo "areas=[]" >> "$GITHUB_OUTPUT"
           else
             node scripts/ci/affected-areas.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
           fi
