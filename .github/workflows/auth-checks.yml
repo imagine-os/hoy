@@ -2,8 +2,12 @@ name: Auth checks
 # Sign-in, sign-up and sign-out on every pull request and on every push to main (owner, 30 Oct 2026: these flows kept breaking on
 # the test environment). Not muted with the launch QA workflows.
 #
-#   fake-clerk   the production build on a fake Clerk (scripts/fixtures/fake-clerk.js) and a fake Company OS: every
-#                session state, roles, the launch routes, the super admin's Hub and view-as, what each build ships.
+#   fake-clerk   the fast job: the production build on a fake Clerk (scripts/fixtures/fake-clerk.js) and a fake Company OS:
+#                the plan, install, the production build and every node-level check (identity, roles, the launch
+#                routes, what the production build ships, the release and CI wiring).
+#   areas        the browser checks (17 scripts, scripts/ci/areas.json): a matrix of 4 parallel jobs (areas.json
+#                shards), each with its own plan, install and production build. Pull request CI within 8 minutes
+#                (owner, 2026-12-01): every job that runs on a pull request has timeout-minutes 8.
 #   real-clerk   the same production build against the REAL Clerk development instance (the test environment's keys)
 #                and a fake Company OS: what only the real clerk-js does. Its Clerk test users are deleted at the end;
 #                nothing is written to any database.
@@ -22,26 +26,32 @@ name: Auth checks
 #                script as HOY_TEST_URL) and HOY_CLEANUP_ADMIN_EMAIL (a test-hoy Administration login in the same Clerk
 #                instance). It refuses a site that says it is production or uses another Clerk instance.
 #
-# CI by area (Company OS tools/ci, playbook E14): the fake-clerk job first plans what the pull request touches
+# CI by area (Company OS tools/ci v3, playbook E14): each job first plans what the pull request touches
 # (scripts/ci/affected-areas.mjs, scripts/ci/areas.json), then:
-#   none   only agent and playbook files, or harnesses only other QA workflows run: nothing else runs
-#   fast   CSS, docs, comms templates or a node-level check only: install, both builds (typecheck, spacing and manual
-#          lint) and every node-level check (about 35 s); the browser checks do not run
-#   areas  a browser check's own file or a public asset: fast, then the browser checks of that area
-#          (scripts/ci/run-areas.mjs)
+#   none   only agent and playbook files, other workflows' files, or harnesses and checks only other QA workflows run:
+#          nothing else runs
+#   fast   CSS, docs, comms templates or a node-level check only: the fast job (install, the production build with its
+#          typecheck, every node-level check); the areas jobs plan an empty share and stop before installing
+#   areas  a browser check's own file or a public asset: fast, and each areas job runs its share of that area's
+#          browser checks (scripts/ci/run-areas.mjs --shard)
 #   areas  also TypeScript under src/ that only module pages import (v2: classified by its importers, the graph in
 #          areas.json): the browser checks of the areas whose modules reach it
 #   all    TypeScript the app shell (src/app, src/main.tsx) or sign-in (src/auth) reaches, server/, package.json,
-#          the workflows, any unknown file: fast, then every browser check. The walk sees every import or the
-#          areas test fails (graphProblems in scripts/test-ci-areas.mjs).
-# One job on purpose: parallel area jobs would each repeat about two minutes of setup. A push to main runs the fast
-# checks only (mode fast: no plan diff, no area or browser checks); Cut release runs the fast checks plus every area
-# changed since the last verified release on the exact commit it tags.
+#          this workflow, Cut release, the deploy workflows, pages.yml, any unknown file: fast, then every browser check,
+#          split over the 4 areas jobs. The walk sees every import or the areas test fails (graphProblems in
+#          scripts/test-ci-areas.mjs).
+# Each areas job repeats about two minutes of setup; that buys the 8-minute limit (shards.budgetSeconds 330 plus
+# setup). Re-measure and move scripts between jobs in shards when run-areas warns that a job ran over its budget.
+# A push to main runs the fast job only (mode fast; the areas jobs do not run on push). Cut release runs the fast
+# checks plus every area changed since the last verified release, in one job, on the exact commit it tags.
+# Auth checks does not build or test the review build (the npm build script without :production): pages.yml builds and deploys it on push to
+# main, and no pull request check covers it (owner, 2026-12-01).
 #
 # Muted 2026-10-30: real-clerk runs only by hand (Run workflow) until it passes. Its last run got past Clerk's
 # CAPTCHA but Clerk refused the code step: POST /v1/client/sign_ups/<id>/prepare_verification → 400
 # client_state_invalid. Restore it on pull requests by deleting the `if:` on the real-clerk job AND changing the `if:` on the
-# production-build artifact upload (~line 192, now workflow_dispatch only), or real-clerk finds no artifact to download.
+# production-build artifact upload in the fake-clerk job (now workflow_dispatch only), or real-clerk finds no artifact to
+# download.
 on:
   push:
     branches: [main]
@@ -85,7 +95,7 @@ concurrency:
 jobs:
   fake-clerk:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -113,13 +123,12 @@ jobs:
       - name: The Hoy server's own dependencies (the signed-out website check runs the real server)
         if: steps.plan.outputs.mode != 'none'
         run: npm ci --prefix server
-      # The private docs pack goes beside the copy: the docs gate serves `<dist>-private` (server/docsGate.mjs), and the
-      # review build later removes dist-private from the checkout.
+      # The private docs pack goes beside the copy: the docs gate serves `<dist>-private` (server/docsGate.mjs).
       - name: Production build
         if: steps.plan.outputs.mode != 'none'
         run: npm run build:production && cp -R dist "$RUNNER_TEMP/prod" && cp -R dist-private "$RUNNER_TEMP/prod-private"
       # Node-level checks (about 35 s together): every pull request that touches anything a check reads runs them.
-      # They run on the production build in dist/, as before the split; the review build replaces it next.
+      # They run on the production build in dist/.
       - name: Identity rules
         if: steps.plan.outputs.mode != 'none'
         run: node scripts/test-auth-identity.mjs
@@ -219,13 +228,11 @@ jobs:
           name: production-build
           path: ${{ runner.temp }}/prod
           retention-days: 1
-      - name: Review build
-        if: steps.plan.outputs.mode != 'none'
-        run: npm run build
       - name: What each build ships
         if: steps.plan.outputs.mode != 'none'
         run: node scripts/test-auth-builds.mjs
         env:
+          QA_PROD_ONLY: '1'
           QA_PROD_DIST: ${{ runner.temp }}/prod
       - name: Release wiring (company-os.json, release notes, these CI steps, the release path)
         if: steps.plan.outputs.mode != 'none'
@@ -236,15 +243,65 @@ jobs:
       - name: Release check reuse (deploys reuse only a passed Cut release on the exact commit)
         if: steps.plan.outputs.mode != 'none'
         run: node scripts/test-release-check-reuse.mjs
-      # The browser checks read the production build from QA_PROD_DIST; the website rows and content checks and every
-      # role's home also read the review build in dist/.
-      - name: Area checks (scripts/ci/areas.json)
-        if: steps.plan.outputs.mode == 'areas' || steps.plan.outputs.mode == 'all'
+
+  areas:
+    # The browser checks: one job per areas.json shards item (run-areas.mjs --shard). Each job plans for itself, asks
+    # run-areas.mjs --plan for its share, and stops before installing when the share is empty (mode none or fast, or no
+    # chosen script in this job). The browser checks read the production build from QA_PROD_DIST, with its private
+    # docs pack beside it.
+    name: areas (job ${{ matrix.shard }} of 4)
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: '0'
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: npm
+      # The same plan as the fast job. By hand (Run workflow) there is no base: the plan says all.
+      - name: Plan (which areas this change touches)
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT_NAME" = push ]; then
+            echo "mode=fast" >> "$GITHUB_OUTPUT"
+          else
+            node scripts/ci/affected-areas.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
+          fi
+      - name: This job's share of the area scripts
+        id: share
         env:
           MODE: ${{ steps.plan.outputs.mode }}
           AREAS: ${{ steps.plan.outputs.areas }}
+          SHARD: ${{ matrix.shard }}
+        run: node scripts/ci/run-areas.mjs --mode "$MODE" --areas "$AREAS" --shard "$SHARD" --plan
+      - if: steps.share.outputs.count != '0'
+        run: npm ci
+      - name: The Hoy server's own dependencies (the signed-out website check runs the real server)
+        if: steps.share.outputs.count != '0'
+        run: npm ci --prefix server
+      - name: Production build
+        if: steps.share.outputs.count != '0'
+        run: npm run build:production && cp -R dist "$RUNNER_TEMP/prod" && cp -R dist-private "$RUNNER_TEMP/prod-private"
+      - name: Area checks (scripts/ci/areas.json, this job's share)
+        if: steps.share.outputs.count != '0'
+        env:
+          MODE: ${{ steps.plan.outputs.mode }}
+          AREAS: ${{ steps.plan.outputs.areas }}
+          SHARD: ${{ matrix.shard }}
           QA_PROD_DIST: ${{ runner.temp }}/prod
-        run: node scripts/ci/run-areas.mjs --mode "$MODE" --areas "$AREAS"
+        run: node scripts/ci/run-areas.mjs --mode "$MODE" --areas "$AREAS" --shard "$SHARD"
 
   real-clerk:
     needs: fake-clerk

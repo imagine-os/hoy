@@ -54,6 +54,7 @@
     ".github/pull_request_template.md",
     ".github/playbook-entry.sha256",
     ".github/workflows/playbook-check.yml",
+    ".github/workflows/*.yml",
     "scripts/check-agent-entry.sh",
     ".claude/**",
     "scripts/customer-cancel-harness.tsx",
@@ -76,7 +77,10 @@
     "scripts/test-voucher-gifts.mjs",
     "scripts/trial-eligibility-harness.tsx",
     "scripts/vouchers-cos-harness.tsx",
-    "scripts/fixtures/class-description-harness.tsx"
+    "scripts/fixtures/class-description-harness.tsx",
+    "scripts/test-email-duplicate-alert.mjs",
+    "scripts/test-schedule-export-context.mjs",
+    "scripts/test-schedule-export.mjs"
   ],
   "areas": {
     "auth": {
@@ -210,5 +214,35 @@
         "src/components/molecule/ShareLink/copyLink.ts"
       ]
     }
+  },
+  "shards": {
+    "budgetSeconds": 330,
+    "jobs": [
+      {
+        "scripts/test-auth-production-ui.mjs": 283,
+        "scripts/test-test-gate-ui.mjs": 5
+      },
+      {
+        "scripts/test-jas-1nov-customer-ui.mjs": 205,
+        "scripts/test-launch-roles-ui.mjs": 80
+      },
+      {
+        "scripts/test-view-as-ui.mjs": 124,
+        "scripts/test-void-payment-ui.mjs": 87,
+        "scripts/test-golive-images-ui.mjs": 68,
+        "scripts/test-seo-ui.mjs": 18,
+        "scripts/test-group-pass.mjs": 1
+      },
+      {
+        "scripts/test-golive-h3-ui.mjs": 68,
+        "scripts/test-jas-1nov-admin-ui.mjs": 59,
+        "scripts/test-r1-ui.mjs": 50,
+        "scripts/test-route-connectivity.mjs": 33,
+        "scripts/test-launch-website-ui.mjs": 10,
+        "scripts/test-launch-website-content.mjs": 15,
+        "scripts/test-admin-activity-ui.mjs": 18,
+        "scripts/test-website-signed-out-live.mjs": 12
+      }
+    ]
   }
 }
