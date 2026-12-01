@@ -80,10 +80,29 @@ check('the areas job runs run-areas.mjs with --shard, the job number through env
 check('the areas job asks run-areas.mjs --plan for its share before any install', planCall >= 0 && firstInstall > planCall && /SHARD: \$\{\{ matrix\.shard \}\}/.test(areaSteps[planCall] ?? ''), `${planCall} ${firstInstall}`);
 const planId = /\n\s*id: ([A-Za-z0-9_-]+)\n/.exec(`\n${areaSteps[planCall] ?? ''}\n`)?.[1] ?? /^id: ([A-Za-z0-9_-]+)$/m.exec(areaSteps[planCall] ?? '')?.[1];
 check('the areas job skips install, build and run when its share is empty (count != \'0\' of the step that ran --plan)', !!planId && firstInstall >= 0 && areaSteps.slice(firstInstall).filter((s) => /run: /.test(s)).every((s) => s.includes(`if: steps.${planId}.outputs.count != '0'`)), String(planId));
-check('the areas job does not run on a push to main (mode fast: no area checks)', /\n    if: github\.event_name != 'push'\n/.test(areasJob));
+// Drafts run nothing (CI checklist A): pull_request fires on these four types only, and every job that can run on a
+// pull request skips a draft. The areas jobs also skip a push to main (mode fast: no area checks). The by-hand jobs
+// never run on a pull request and keep their exact if (the timeout exemption below reads it).
+const DRAFT = "github.event_name != 'pull_request' || !github.event.pull_request.draft";
+const ifOf = (text) => /\n    if: ([^\n]*)\n/.exec(text)?.[1]?.trim();
+check('the areas job does not run on a push to main, nor on a draft pull request', ifOf(areasJob) === `github.event_name != 'push' && (${DRAFT})`, ifOf(areasJob));
+check('the fast job does not run on a draft pull request', ifOf(job) === DRAFT, ifOf(job));
+const onBlock = wf.slice(wf.indexOf('\non:\n'), wf.indexOf('\npermissions:'));
+const prBlock = onBlock.slice(onBlock.indexOf('\n  pull_request:\n'), onBlock.indexOf('\n  workflow_dispatch:'));
+check('pull_request runs on opened, synchronize, reopened and ready_for_review only (a draft marked ready runs)', /\n    types: \[opened, synchronize, reopened, ready_for_review\]\n/.test(prBlock + '\n'), prBlock.slice(0, 120));
+// Concurrency (CI checklist A): only pull request runs share a group and cancel each other; a push to main, a by-hand
+// run, gets its own group and is never cancelled.
+const conc = /\nconcurrency:\n((?:  .*\n)+)/.exec(wf)?.[1] ?? '';
+check('concurrency: pull request runs share one group per pull request and cancel each other; other runs never do',
+  conc === "  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-run-{0}-{1}', github.run_id, github.workflow) }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n", conc);
+// The two Plan steps stay the same: the areas jobs must plan exactly what the fast job plans.
+const planStepOf = (text) => text.split('\n      - ').find((st) => /affected-areas\.mjs --base/.test(st)) ?? '';
+const blockOf = (st, key) => new RegExp(`\\n\\s+${key}:[ |]*\\n((?:\\s{10,}\\S.*\\n?)+)`).exec(`\n${st}`)?.[1]?.trimEnd() ?? null;
+const [fp, ap] = [planStepOf(job), planStepOf(areasJob)];
+check('the fast job\'s and the areas job\'s Plan steps have the same run: and env:', fp !== '' && ap !== '' && blockOf(fp, 'run') !== null && blockOf(fp, 'run') === blockOf(ap, 'run') && blockOf(fp, 'env') !== null && blockOf(fp, 'env') === blockOf(ap, 'env'), JSON.stringify([blockOf(fp, 'run'), blockOf(ap, 'run')]));
 // Auth checks never builds the review build (owner 2026-12-01): pages.yml builds and deploys it on push to main. The
 // exact command only: `npm run build:production` is the production build every job needs.
-const reviewBuilds = Object.entries(jobs).filter(([, t]) => /npm run build(?![:\w-])/.test(t)).map(([n]) => n);
+const reviewBuilds = Object.entries(jobs).filter(([, t]) => /npm\s+run(?:-script)?\s+build(?![:\w-])/.test(t)).map(([n]) => n);
 check('no job in auth-checks.yml runs npm run build (the review build)', reviewBuilds.length === 0, reviewBuilds.join(', '));
 // …nor vite build directly (npx vite build, vite build) without VITE_HOY_BUILD=production on the same command.
 const viteReview = wf.split('\n').filter((l) => !/^\s*#/.test(l) && /\bvite\s+build\b/.test(l) && !/VITE_HOY_BUILD=production/.test(l));
@@ -103,7 +122,8 @@ const inShards = shardJobs.flatMap((j) => Object.keys(j ?? {}));
 const onceEach = areaScriptNames.filter((s) => inShards.filter((x) => x === s).length !== 1);
 check('every area script is in exactly one shard, and every shard script is an area script', shardJobs.length > 0 && onceEach.length === 0 && inShards.every((s) => areaScriptNames.includes(s)), onceEach.join(', '));
 // The lints that ran inside the review build still gate pull requests: the spacing baseline and the manual's rules.
-for (const cmd of ['node scripts/spacing-lint.mjs --report', 'node scripts/manual-lint.mjs']) {
+// As inside the build: the spacing lint exits 1 above its baseline; the manual lint reports only (--report exits 0).
+for (const cmd of ['node scripts/spacing-lint.mjs --report', 'node scripts/manual-lint.mjs --report']) {
   const step = job.split('\n      - ').find((s) => new RegExp(`run: ${cmd.replace(/[.]/g, '\\.')}$`, 'm').test(s)) ?? '';
   check(`the fast job runs ${cmd} (unless the plan says none)`, /if: steps\.plan\.outputs\.mode != 'none'/.test(step), step);
 }
@@ -192,6 +212,9 @@ for (const f of ranBy) walk(f);
 for (const f of ['test-email-duplicate-alert', 'test-schedule-export-context', 'test-schedule-export']) {
   expect(`${f}.mjs (another QA workflow's check)`, [`scripts/${f}.mjs`], 'none');
   check(`${f}.mjs: neither Auth checks nor Cut release runs it, directly or through an import`, ranBy.size > 20 && !reached.has(`scripts/${f}.mjs`));
+  // …nor starts it as a process: no reached script names the file in a string literal.
+  const naming = [...reached].filter((r) => new RegExp(`['"\`][^'"\`\\n]*\\b${f}\\.mjs['"\`]`).test(read(r)));
+  check(`${f}.mjs: no script Auth checks or Cut release reaches names it in a string (a spawned process)`, naming.length === 0, naming.join(', '));
 }
 expect('a shared QA helper', ['scripts/lib/launch-qa.mjs'], 'all');
 expect('the browser checks\' fake Clerk', ['scripts/fixtures/fake-clerk.js'], 'all');

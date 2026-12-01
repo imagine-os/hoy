@@ -96,7 +96,7 @@ for (const [name, list, at] of [['fast', steps, plan], ['areas', aSteps, aPlan]]
     check(`ci-push run-areas accepts the ${name} job's push plan (exit 0, nothing to run)`, r.status === 0, (r.stdout + r.stderr).trim());
   }
 }
-check('ci-push the areas jobs do not run on a push to main (mode fast: no area check runs)', /\n    if: github\.event_name != 'push'\n/.test(areasJob));
+check('ci-push the areas jobs do not run on a push to main (mode fast: no area check runs), nor on a draft', /\n    if: github\.event_name != 'push' && \(github\.event_name != 'pull_request' \|\| !github\.event\.pull_request\.draft\)\n/.test(areasJob));
 check('ci-push the production-build artifact stays workflow_dispatch only (unchanged on push)', /uses: actions\/upload-artifact@[0-9a-f]{40} # v\d+\n\s+if: github\.event_name == 'workflow_dispatch'/.test(job));
 
 // ── Release path (CI by area; owner Q1 2026-11-18: the tag is the version) ───────────────────────────────────────
