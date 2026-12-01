@@ -42,8 +42,9 @@ name: Auth checks
 #          this workflow, Cut release, the deploy workflows, pages.yml, any unknown file: fast, then every browser check,
 #          split over the areas jobs. The walk sees every import or the areas test fails (graphProblems in
 #          scripts/test-ci-areas.mjs).
-# Each areas job repeats about two minutes of setup; that buys the 8-minute limit (shards.budgetSeconds 330 plus
-# setup). run-areas prints its timing warnings (a script over 1.5 times its recorded seconds, a job over budget) only
+# Each areas job repeats about a minute and a half of setup; that buys the 8-minute limit (shards.budgetSeconds 300
+# plus setup). The first real run, 1 Dec, had four jobs: the slowest ran 339 seconds of scripts and took 7:02, hence
+# five. run-areas prints its timing warnings (a script over 1.5 times its recorded seconds, a job over budget) only
 # when the job finishes; a job stopped by timeout-minutes prints no summary and no warning, so read its times from the
 # step log. Then re-measure and move scripts between jobs in shards.
 # A push to main runs the fast job only (mode fast; the areas jobs do not run on push). A draft pull request runs no
@@ -277,7 +278,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
