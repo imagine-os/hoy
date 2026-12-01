@@ -238,7 +238,7 @@
         "scripts/test-jas-1nov-admin-ui.mjs": 59,
         "scripts/test-r1-ui.mjs": 50,
         "scripts/test-route-connectivity.mjs": 33,
-        "scripts/test-launch-website-ui.mjs": 10,
+        "scripts/test-launch-website-ui.mjs": 12,
         "scripts/test-launch-website-content.mjs": 30,
         "scripts/test-admin-activity-ui.mjs": 18,
         "scripts/test-website-signed-out-live.mjs": 12
