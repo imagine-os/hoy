@@ -69,16 +69,21 @@ try {
         const prod = c.db.product.find((x) => x.data.key === 'single');
         const { ids } = await c.request('POST', '/batch', { ops: [{ op: 'create', entity: 'payment', data: { person: c.db.person[0].id, product: prod.id, amount: 55000, method: 'transfer', reference: 'R1', status: 'pending', date: '2026-11-01', for_entity: 'booking', for_id: window.H5.heldId } }] }, { idempotencyKey: 'seed-key-0001' });
         const { file, uploadUrl } = await c.request('POST', '/files', { ownerEntity: 'payment', ownerId: ids[0], kind: 'receipt', filename: 'r.png', mime: 'image/png', sizeBytes: 12 });
-        await c.put(uploadUrl, { body: new Uint8Array([137, 80, 78, 71]) }); await c.request('POST', `/files/${file.id}/confirm`); c.as('usr_desk');
+        await c.put(uploadUrl, { body: new Uint8Array([137, 80, 78, 71]) }); await c.request('POST', `/files/${file.id}/confirm`);
+        const person = c.db.person[0].id, pack = c.db.product.find((x) => x.data.key === 'pack12');
+        await c.request('POST', '/batch', { ops: [{ op: 'create', entity: 'payment', data: { person, product: pack.id, amount: 600000, method: 'transfer', reference: 'R-PG05-PACK', status: 'pending', date: '2026-11-01' } }] }, { idempotencyKey: 'seed-key-pg05-pack' });
+        c.seed('payment', { person, product: prod.id, amount: 55000, method: 'transfer', status: 'pending', for_entity: 'booking', for_id: 'qa-unavailable-hold' });
+        c.as('usr_desk');
       });
-      await p.getByRole('button', { name: t(lang, 'Reintentar', 'Retry') }).click().catch(() => {});
+      await p.evaluate(() => window.H5.mount('queue', '/staff/transfers', 'usr_desk'));
       await p.getByTestId('pending-item').first().waitFor();
-      // a reload picks the seeded payment up (the page polls every 20 s; force it)
-      await p.evaluate(() => window.dispatchEvent(new Event('focus')));
-      await p.waitForTimeout(50);
       await sane(p, `${tag} queue`); await p.screenshot({ path: `${out}/${tag}-queue.jpg`, fullPage: true });
+      await p.getByText(t(lang, 'Esperando recepción', 'Waiting for the desk'), { exact: false }).waitFor();
+      await p.getByText(t(lang, 'Sin reserva de clase asociada', 'No linked class reservation'), { exact: true }).waitFor();
+      await p.getByText(t(lang, 'No se pudo verificar la reserva', 'Could not verify the linked reservation'), { exact: true }).waitFor();
+      assert(!(await p.getByTestId('pending-list').innerText()).match(/compra sin cupo|purchase without a place|no spots available|sin cupos disponibles/i));
       const items = await p.getByTestId('pending-item').count();
-      assert(items >= 1, 'pending list shows items');
+      assert(items >= 4, 'pending list shows the linked, standalone and unverified rows, plus the desk hold');
       checks.push(`${tag} PG-05 pending list renders (${items} items)`);
       // PG-07 / PG-06 — record the desk hold's payment
       const record = p.getByRole('button', { name: t(lang, 'Registrar pago', 'Record payment') }).first();
@@ -103,12 +108,38 @@ try {
         await c.put(uploadUrl, { body: new Uint8Array([137, 80, 78, 71]) }); await c.request('POST', `/files/${file.id}/confirm`); c.as('usr_desk');
         window.H5.paid = ids[0];
       });
+      const attemptsBefore = await p.evaluate(() => {
+        const cos = window.H5.cos, original = cos.request.bind(cos);
+        window.H5.comparisonWrites = 0;
+        cos.request = (method, path, ...args) => {
+          if (method === 'POST' && path === '/batch') window.H5.comparisonWrites++;
+          return original(method, path, ...args);
+        };
+        return window.H5.comparisonWrites;
+      });
       await p.evaluate(() => window.H5.mount('queue', '/staff/transfers', 'usr_desk'));
       await p.getByRole('button', { name: t(lang, 'Revisar', 'Review') }).first().click();
       const d = p.getByRole('dialog');
       await d.getByRole('img').waitFor();
-      await d.getByRole('checkbox').check();
+      const compare = d.getByRole('checkbox', { name: t(lang, 'Comparé el comprobante con la notificación del banco', 'I compared the receipt with the bank notification') });
+      const confirm = d.getByRole('button', { name: t(lang, 'Confirmar pago', 'Confirm payment') });
+      const comparisonHint = d.getByText(t(lang, 'Para habilitar Confirmar pago, marca la casilla del paso 1 después de comparar.', 'To enable Confirm payment, check the step 1 box after comparing.'), { exact: true });
       await d.getByLabel(t(lang, 'Valor recibido (COP)', 'Amount received (COP)')).fill('590000');
+      assert.equal(await compare.isChecked(), false, 'comparison is not checked automatically');
+      assert.equal(await confirm.isDisabled(), true, 'entry of amount does not bypass manual comparison');
+      await confirm.evaluate(button => button.click());
+      assert.equal(await p.evaluate(() => window.H5.comparisonWrites), attemptsBefore, 'unchecked confirmation sends no payment request');
+      assert.equal((await compare.locator('..').boundingBox()).height >= 44, true, 'full labelled checkbox row is a generous touch target');
+      await comparisonHint.waitFor({ timeout: 3000 });
+      await p.screenshot({ path: `${out}/${tag}-review-comparison.jpg`, fullPage: true });
+      await compare.press('Space');
+      assert.equal(await compare.isChecked(), true);
+      assert.equal(await confirm.isEnabled(), true, 'explicit keyboard comparison enables confirmation');
+      assert.equal(await comparisonHint.count(), 0, 'message clears when the requirement is met');
+      await compare.press('Space');
+      assert.equal(await confirm.isDisabled(), true, 'unchecking restores the guard');
+      await compare.locator('..').click();
+      assert.equal(await confirm.isEnabled(), true, 'the full comparison label is clickable');
       await d.getByText(t(lang, 'El valor recibido es distinto', 'The amount received differs'), { exact: false }).waitFor();
       await d.getByRole('button', { name: t(lang, 'Confirmar pago', 'Confirm payment') }).click();
       await d.getByText(t(lang, 'Escribe un motivo (nuevo)', 'Write a (new) reason'), { exact: false }).waitFor();
