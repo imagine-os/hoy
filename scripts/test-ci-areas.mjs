@@ -8,6 +8,10 @@
 // - no file in an area is imported from outside it (area-imports, the shared import guard);
 // - v2: src/ is classified by its importers (graph in areas.json): graphProblems finds no import the walk cannot see,
 //   and pinned files land where they should (a module page → its areas, the app shell → all).
+// - v3 (owner 2026-12-01, pull request CI within 8 minutes): the area scripts run in a matrix of parallel jobs
+//   (areas.json shards, run-areas.mjs --shard), each planning its share before installing; every job that runs on a
+//   pull request has timeout-minutes 8 or less; the budget fits; no job builds the review build (pages.yml does, on
+//   push to main); other workflows' files are ignored.
 // Run: node scripts/test-ci-areas.mjs
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -38,13 +42,53 @@ const config = existsSync(CONFIG) ? JSON.parse(readFileSync(CONFIG, 'utf8')) : n
 check('scripts/ci/areas.json exists and has a valid shape', config && configProblems(config).length === 0, config ? configProblems(config).join('; ') : 'missing');
 if (!config) { console.log('\nci areas: stopped'); process.exit(1); }
 
-// The scripts the new workflow runs unconditionally (its fast steps, outside run-areas), in the job that runs the areas.
+// The workflow's jobs by name (each job's text, from its `  name:` line to the next job).
 const wf = readFileSync('.github/workflows/auth-checks.yml', 'utf8');
-const jobStart = wf.indexOf('\n  fake-clerk:\n');
-const job = jobStart >= 0 ? wf.slice(jobStart, wf.indexOf('\n  real-clerk:')) : '';
+const jobsOf = (text) => Object.fromEntries(text.slice(text.indexOf('\njobs:\n') + 7).split(/\n(?=  [A-Za-z0-9_-]+:\n)/).map((j) => [/^\s*([A-Za-z0-9_-]+):/.exec(j)?.[1], j]));
+const jobs = jobsOf(wf);
+const job = jobs['fake-clerk'] ?? '';
+const areasJob = jobs.areas ?? '';
+// The scripts the workflow runs unconditionally: the fast job's steps (fake-clerk). The area scripts run in the areas
+// jobs (a matrix, one job per shards.jobs item: owner 2026-12-01, pull request CI within 8 minutes).
 const fastScripts = [...job.matchAll(/^\s+run: node (scripts\/test-[a-z0-9.-]+\.mjs)\s*$/gm)].map((m) => m[1]);
-check('the fake-clerk job has fast steps and run-areas', job.includes('node scripts/ci/run-areas.mjs') && fastScripts.length > 0, String(fastScripts.length));
+check('the fast job (fake-clerk) has the fast steps', fastScripts.length > 0, String(fastScripts.length));
+check('the fast job does not run the area scripts (run-areas.mjs runs in the areas jobs only)', job !== '' && !job.includes('run-areas.mjs'));
 check('the by-hand real-clerk and real-signup jobs still run test-auth-real-clerk', /\n  real-clerk:[\s\S]*node scripts\/test-auth-real-clerk\.mjs\n[\s\S]*\n  real-signup:[\s\S]*node scripts\/test-auth-real-clerk\.mjs --real-api/.test(wf));
+
+// ── Pull request CI within 8 minutes (owner 2026-12-01) ─────────────────────────────────────────────────────────────
+// The area scripts are split into parallel jobs (areas.json shards, run-areas.mjs --shard); each job repeats the setup.
+const shards = config.shards;
+const shardJobs = Array.isArray(shards?.jobs) ? shards.jobs : [];
+check('areas.json splits the area scripts into parallel jobs (shards)', shardJobs.length > 0, JSON.stringify(shards ?? null));
+const matrix = /\n\s+shard: \[([0-9, ]*)\]/.exec(areasJob)?.[1]?.split(',').map((x) => Number(x.trim()));
+check('the workflow has an areas job whose matrix is exactly 1..shards.jobs.length', areasJob !== '' && shardJobs.length > 0 && JSON.stringify(matrix) === JSON.stringify(shardJobs.map((_, i) => i + 1)), `${JSON.stringify(matrix)} for ${shardJobs.length} job(s)`);
+check('the areas matrix does not stop the other jobs when one fails (fail-fast: false)', /\n\s+fail-fast: false\n/.test(areasJob));
+const areaSteps = areasJob.split('\n      - ');
+const areaStep = (re) => areaSteps.findIndex((s) => re.test(s));
+const planCall = areaStep(/node scripts\/ci\/run-areas\.mjs [^\n]*--plan/);
+const firstInstall = areaStep(/npm ci/);
+const runCall = areaSteps.findIndex((s) => /run: node scripts\/ci\/run-areas\.mjs [^\n]*--shard "\$SHARD"\s*$/m.test(s) && !/--plan/.test(s));
+check('the areas job runs run-areas.mjs with --shard, the job number through env', runCall >= 0 && /SHARD: \$\{\{ matrix\.shard \}\}/.test(areaSteps[runCall] ?? ''), areaSteps[runCall]);
+check('the areas job asks run-areas.mjs --plan for its share before any install', planCall >= 0 && firstInstall > planCall && /SHARD: \$\{\{ matrix\.shard \}\}/.test(areaSteps[planCall] ?? ''), `${planCall} ${firstInstall}`);
+check('the areas job skips install, build and run when its share is empty (count != \'0\')', firstInstall >= 0 && areaSteps.slice(firstInstall).filter((s) => /run: /.test(s)).every((s) => /if: steps\.[a-z-]+\.outputs\.count != '0'/.test(s)));
+check('the areas job does not run on a push to main (mode fast: no area checks)', /\n    if: github\.event_name != 'push'\n/.test(areasJob));
+// Auth checks never builds the review build (owner 2026-12-01): pages.yml builds and deploys it on push to main. The
+// exact command only: `npm run build:production` is the production build every job needs.
+const reviewBuilds = Object.entries(jobs).filter(([, t]) => /npm run build(?![:\w-])/.test(t)).map(([n]) => n);
+check('no job in auth-checks.yml runs npm run build (the review build)', reviewBuilds.length === 0, reviewBuilds.join(', '));
+// Every job that can run on a pull request (not by hand only) ends within 8 minutes; every job has a limit.
+for (const [name, text] of Object.entries(jobs)) {
+  const minutes = Number(/\n    timeout-minutes: (\d+)\n/.exec(text)?.[1] ?? NaN);
+  const byHand = /\n    if: github\.event_name == 'workflow_dispatch'/.test(text);
+  check(`job ${name}: has timeout-minutes${byHand ? ' (by hand only)' : ' of 8 or less (runs on pull requests)'}`, Number.isInteger(minutes) && (byHand || minutes <= 8), String(minutes));
+}
+check('shards.budgetSeconds plus 120 s of setup fits in 8 minutes (<= 480)', Number.isInteger(shards?.budgetSeconds) && shards.budgetSeconds + 120 <= 480, String(shards?.budgetSeconds));
+const areaScriptNames = [...new Set(Object.values(config.areas).flatMap((a) => a.scripts.map((x) => (typeof x === 'string' ? x : x.name))))];
+const inShards = shardJobs.flatMap((j) => Object.keys(j ?? {}));
+const onceEach = areaScriptNames.filter((s) => inShards.filter((x) => x === s).length !== 1);
+check('every area script is in exactly one shard, and every shard script is an area script', shardJobs.length > 0 && onceEach.length === 0 && inShards.every((s) => areaScriptNames.includes(s)), onceEach.join(', '));
+const buildsStep = job.split('\n      - ').find((s) => /run: node scripts\/test-auth-builds\.mjs$/m.test(s)) ?? '';
+check('the fast job runs test-auth-builds.mjs on the production build only (QA_PROD_ONLY, QA_PROD_DIST)', /QA_PROD_ONLY: '1'/.test(buildsStep) && /QA_PROD_DIST: \$\{\{ runner\.temp \}\}\/prod$/m.test(buildsStep), buildsStep);
 
 const repoFiles = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean);
 const read = (f) => readFileSync(f, 'utf8');
@@ -105,6 +149,17 @@ expect('a build generator that reads src', ['scripts/gen-tokens.mjs'], 'all');
 expect('a harness no area script uses', ['scripts/booking-launch-harness.tsx'], 'fast');
 expect('the CI config', ['scripts/ci/areas.json'], 'all');
 expect('a workflow', ['.github/workflows/release.yml'], 'all');
+// Other workflows cannot change what Auth checks or Cut release run: their files are ignored. The five that build,
+// check or deploy are shared, and shared is decided first.
+for (const f of ['auth-checks', 'release', 'deploy-test', 'deploy-prod', 'pages']) expect(`the ${f} workflow`, [`.github/workflows/${f}.yml`], 'all');
+expect('another workflow (a QA workflow)', ['.github/workflows/timetable-qa.yml'], 'none');
+expect('a new workflow of another kind', ['.github/workflows/meta-dev-pixel-diagnostic.yml'], 'none');
+// Node checks only other QA workflows run (client-teacher-schedule-qa, email-duplicate-alert-qa); neither Auth checks
+// nor Cut release runs them, directly or through another script.
+for (const f of ['test-email-duplicate-alert', 'test-schedule-export-context', 'test-schedule-export']) {
+  expect(`${f}.mjs (another QA workflow's check)`, [`scripts/${f}.mjs`], 'none');
+  check(`${f}.mjs: neither Auth checks nor Cut release runs it`, !wf.includes(`${f}.mjs`) && !read('.github/workflows/release.yml').includes(`${f}.mjs`));
+}
 expect('a shared QA helper', ['scripts/lib/launch-qa.mjs'], 'all');
 expect('the browser checks\' fake Clerk', ['scripts/fixtures/fake-clerk.js'], 'all');
 expect('an unknown root file', ['new-file.txt'], 'all');

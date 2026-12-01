@@ -3,7 +3,8 @@
 //   recipe's public_site role and studio_private policies): >= 1.7.0, the first release after v1.6.0; the changelog
 //   says the recipe and the public_site read token (COMPANY_OS_READ_TOKEN) must be in place before this frontend
 //   deploys (playbook E9: `requires` cannot say that ordering), and names the pay-data move (M1) and its command.
-// - L7: the checks the branch added or changed run in CI (auth-checks.yml fake-clerk job: fast steps or area scripts).
+// - L7: the checks the branch added or changed run in CI (auth-checks.yml: the fake-clerk job's fast steps, or area
+//   scripts in the areas jobs, a matrix of one job per areas.json shards item).
 // - CI by area: SHA pins, no credentials kept, no ${{ }} in run:, the release marker, the tag as the version.
 // - L1, L9: recorded as known limits in the changelog.
 // Run: node scripts/test-release-wiring.mjs
@@ -28,31 +29,46 @@ check('M1 the changelog gives the pay-data move command (dry run, then --apply)'
 check('L1, L9 recorded as known limits (the signed-out strip\'s two shapes; the per-IP limit behind carrier NAT)', /known limit/i.test(note) && /\bL1\b/.test(note) && /\bL9\b/.test(note));
 
 // ── L7, CI by area ────────────────────────────────────────────────────────────────────────────────────────────────
-// The checks the branch added or changed still run: in auth-checks.yml's fake-clerk job, either as a fast step (always)
-// or as an area script (scripts/ci/areas.json, run by scripts/ci/run-areas.mjs after the fast steps).
+// The checks the branch added or changed still run: in auth-checks.yml, either as a fast step of the fake-clerk job
+// (always) or as an area script (scripts/ci/areas.json), run by scripts/ci/run-areas.mjs in the areas jobs: a matrix,
+// one job per areas.json shards item, each with its own plan and setup (owner 2026-12-01: pull request CI within 8
+// minutes). Auth checks never builds the review build (pages.yml does, on push to main).
 const wf = readFileSync('.github/workflows/auth-checks.yml', 'utf8');
-const job = wf.slice(wf.indexOf('\n  fake-clerk:\n'), wf.indexOf('\n  real-clerk:'));
-const steps = job.split('\n      - ').map((s) => s.trim());
-const stepIndex = (re) => steps.findIndex((s) => re.test(s));
+const jobsOf = (text) => Object.fromEntries(text.slice(text.indexOf('\njobs:\n') + 7).split(/\n(?=  [A-Za-z0-9_-]+:\n)/).map((j) => [/^\s*([A-Za-z0-9_-]+):/.exec(j)?.[1], j]));
+const wfJobs = jobsOf(wf);
+const job = wfJobs['fake-clerk'] ?? '';
+const areasJob = wfJobs.areas ?? '';
+const stepsOf = (text) => text.split('\n      - ').map((s) => s.trim());
+const steps = stepsOf(job);
+const aSteps = stepsOf(areasJob);
+const stepIndex = (re, list = steps) => list.findIndex((s) => re.test(s));
 const areas = existsSync('scripts/ci/areas.json') ? JSON.parse(readFileSync('scripts/ci/areas.json', 'utf8')) : { areas: {} };
 const areaScripts = new Set(Object.values(areas.areas).flatMap((a) => a.scripts.map((s) => (typeof s === 'string' ? s : s.name))));
 const fast = (script) => stepIndex(new RegExp(`^\\s*run: node scripts/${script}\\.mjs$`, 'm'));
-const runAreas = stepIndex(/run: node scripts\/ci\/run-areas\.mjs/);
 const plan = stepIndex(/node scripts\/ci\/affected-areas\.mjs/);
-const reviewBuild = stepIndex(/run: npm run build$/m);
 const prodBuild = stepIndex(/npm run build:production/);
-const serverDeps = stepIndex(/npm ci --prefix server/);
+const aPlan = stepIndex(/node scripts\/ci\/affected-areas\.mjs/, aSteps);
+const aShare = stepIndex(/node scripts\/ci\/run-areas\.mjs [^\n]*--plan/, aSteps);
+const aServerDeps = stepIndex(/npm ci --prefix server/, aSteps);
+const aProdBuild = stepIndex(/npm run build:production/, aSteps);
+const runAreas = aSteps.findIndex((s) => /run: node scripts\/ci\/run-areas\.mjs/.test(s) && !/--plan/.test(s));
 for (const s of ['test-companyos-provider', 'test-admin-activity', 'test-real-signup', 'test-move-private-settings', 'test-test-gate', 'test-seo', 'test-release-wiring',
   'test-website-signed-out-live', 'test-admin-activity-ui', 'test-test-gate-ui', 'test-launch-website-ui', 'test-launch-website-content']) {
   check(`L7 CI runs ${s} (a fast step or an area script)`, fast(s) >= 0 || areaScripts.has(`scripts/${s}.mjs`));
 }
-check('L7 the area scripts run after the plan, both builds and the Hoy server\'s own dependencies', plan >= 0 && runAreas > Math.max(plan, prodBuild, reviewBuild, serverDeps) && Math.min(prodBuild, reviewBuild, serverDeps) >= 0, `${plan} ${prodBuild} ${reviewBuild} ${serverDeps} ${runAreas}`);
-check('L7 the area scripts get the production build as QA_PROD_DIST (browser checks, website rows and content)', /QA_PROD_DIST: \$\{\{ runner\.temp \}\}\/prod$/m.test(steps[runAreas] ?? ''), steps[runAreas]);
-check('ci1 the production build step copies the private docs pack beside the copied build (prod-private)', /cp -R dist-private "\$RUNNER_TEMP\/prod-private"/.test(steps[prodBuild] ?? ''), steps[prodBuild]);
-check('L7 test-real-signup runs offline in CI (no COS_LOCAL_API: its live part says it skipped)', !/COS_LOCAL_API:/.test(job) && !/COS_LOCAL_API/.test(JSON.stringify(areas)));
-check('ci-areas the fast steps run before the area scripts and skip only when nothing a check reads changed', /if: steps\.plan\.outputs\.mode != 'none'/.test(steps[prodBuild] ?? '') && /if: steps\.plan\.outputs\.mode == 'areas' \|\| steps\.plan\.outputs\.mode == 'all'/.test(steps[runAreas] ?? ''));
-check('ci-areas run-areas gets the mode and areas through env, never interpolated', /run: node scripts\/ci\/run-areas\.mjs --mode "\$MODE" --areas "\$AREAS"/.test(steps[runAreas] ?? '') && /MODE: \$\{\{ steps\.plan\.outputs\.mode \}\}/.test(steps[runAreas] ?? ''));
-check('ci-areas the plan compares the pull request\'s base and head commits, passed through env', /BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/.test(steps[plan] ?? '') && /HEAD_SHA: \$\{\{ github\.event\.pull_request\.head\.sha \}\}/.test(steps[plan] ?? '') && /--base "\$BASE_SHA" --head "\$HEAD_SHA"/.test(steps[plan] ?? ''), steps[plan]);
+check('L7 the areas job runs the area scripts after its own plan, its share, the production build and the Hoy server\'s own dependencies', aPlan >= 0 && aShare > aPlan && runAreas > Math.max(aShare, aProdBuild, aServerDeps) && Math.min(aProdBuild, aServerDeps) > aShare, `${aPlan} ${aShare} ${aProdBuild} ${aServerDeps} ${runAreas}`);
+check('L7 no job of auth-checks.yml builds the review build (npm run build)', !/npm run build(?![:\w-])/.test(wf));
+check('L7 the area scripts get the production build as QA_PROD_DIST (browser checks, website rows and content)', /QA_PROD_DIST: \$\{\{ runner\.temp \}\}\/prod$/m.test(aSteps[runAreas] ?? ''), aSteps[runAreas]);
+for (const [name, list, at] of [['fast', steps, prodBuild], ['areas', aSteps, aProdBuild]]) {
+  check(`ci1 the ${name} job's production build step copies the private docs pack beside the copied build (prod-private)`, /cp -R dist "\$RUNNER_TEMP\/prod"/.test(list[at] ?? '') && /cp -R dist-private "\$RUNNER_TEMP\/prod-private"/.test(list[at] ?? ''), list[at]);
+}
+check('L7 test-real-signup runs offline in CI (no COS_LOCAL_API: its live part says it skipped)', !/COS_LOCAL_API:/.test(wf) && !/COS_LOCAL_API/.test(JSON.stringify(areas)));
+check('ci-areas the fast steps skip only when nothing a check reads changed', /if: steps\.plan\.outputs\.mode != 'none'/.test(steps[prodBuild] ?? ''));
+check('ci-areas the areas job installs, builds and runs only when its share is not empty', [aServerDeps, aProdBuild, runAreas].every((i) => /if: steps\.share\.outputs\.count != '0'/.test(aSteps[i] ?? '')) && /id: share/.test(aSteps[aShare] ?? ''));
+check('ci-areas run-areas gets the mode, areas and job number through env, never interpolated', [aShare, runAreas].every((i) => /--mode "\$MODE" --areas "\$AREAS" --shard "\$SHARD"/.test(aSteps[i] ?? '') && /MODE: \$\{\{ steps\.plan\.outputs\.mode \}\}/.test(aSteps[i] ?? '') && /AREAS: \$\{\{ steps\.plan\.outputs\.areas \}\}/.test(aSteps[i] ?? '') && /SHARD: \$\{\{ matrix\.shard \}\}/.test(aSteps[i] ?? '')));
+for (const [name, list, at] of [['fast', steps, plan], ['areas', aSteps, aPlan]]) {
+  check(`ci-areas the ${name} job's plan compares the pull request's base and head commits, passed through env`, /BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/.test(list[at] ?? '') && /HEAD_SHA: \$\{\{ github\.event\.pull_request\.head\.sha \}\}/.test(list[at] ?? '') && /--base "\$BASE_SHA" --head "\$HEAD_SHA"/.test(list[at] ?? ''), list[at]);
+}
 check('ci-areas the fast steps run the areas test and the reuse test', fast('test-ci-areas') >= 0 && fast('test-release-check-reuse') >= 0);
 
 // Push to main: fast checks only (no area or browser checks), the same paths-ignore as pull requests.
@@ -61,9 +77,11 @@ const trig = onBlock(wf);
 const ignoreOf = (t, ev) => { const m = new RegExp(`\\n  ${ev}:\\n(?:    branches: \\[main\\]\\n)?    paths-ignore:\\n((?:      .*\\n)+)`).exec(t); return m ? m[1].split('\n').filter((l) => /^\s+- /.test(l)).map((l) => l.trim()) : null; };
 check('ci-push auth-checks triggers on push to main', /\n  push:\n    branches: \[main\]\n/.test(trig), trig.slice(0, 200));
 check('ci-push the push trigger has the same paths-ignore as pull_request', ignoreOf(trig, 'push') !== null && ignoreOf(trig, 'push').length > 3 && JSON.stringify(ignoreOf(trig, 'push')) === JSON.stringify(ignoreOf(trig, 'pull_request')), JSON.stringify([ignoreOf(trig, 'push'), ignoreOf(trig, 'pull_request')]));
-check('ci-push the plan step reads the event name through env, not interpolated', /EVENT_NAME: \$\{\{ github\.event_name \}\}/.test(steps[plan] ?? '') && /"\$EVENT_NAME" = push/.test(steps[plan] ?? '') && /mode=fast/.test(steps[plan] ?? ''), steps[plan]);
-check('ci-push on push the plan gives mode fast without diffing', /if \[ "\$EVENT_NAME" = push \]; then[\s\S]*echo "mode=fast" >> "\$GITHUB_OUTPUT"[\s\S]*else[\s\S]*affected-areas\.mjs --base "\$BASE_SHA" --head "\$HEAD_SHA"/.test(steps[plan] ?? ''), steps[plan]);
-check('ci-push the area step needs mode areas or all, so on push (fast) no area check runs', /if: steps\.plan\.outputs\.mode == 'areas' \|\| steps\.plan\.outputs\.mode == 'all'/.test(steps[runAreas] ?? ''));
+for (const [name, list, at] of [['fast', steps, plan], ['areas', aSteps, aPlan]]) {
+  check(`ci-push the ${name} job's plan step reads the event name through env, not interpolated`, /EVENT_NAME: \$\{\{ github\.event_name \}\}/.test(list[at] ?? '') && /"\$EVENT_NAME" = push/.test(list[at] ?? '') && /mode=fast/.test(list[at] ?? ''), list[at]);
+  check(`ci-push on push the ${name} job's plan gives mode fast without diffing`, /if \[ "\$EVENT_NAME" = push \]; then[\s\S]*echo "mode=fast" >> "\$GITHUB_OUTPUT"[\s\S]*else[\s\S]*affected-areas\.mjs --base "\$BASE_SHA" --head "\$HEAD_SHA"/.test(list[at] ?? ''), list[at]);
+}
+check('ci-push the areas jobs do not run on a push to main (mode fast: no area check runs)', /\n    if: github\.event_name != 'push'\n/.test(areasJob));
 check('ci-push the production-build artifact stays workflow_dispatch only (unchanged on push)', /uses: actions\/upload-artifact@[0-9a-f]{40} # v\d+\n\s+if: github\.event_name == 'workflow_dispatch'/.test(job));
 
 // ── Release path (CI by area; owner Q1 2026-11-18: the tag is the version) ───────────────────────────────────────
@@ -96,6 +114,7 @@ check('release: no package.json version guard (the tag is the version)', !/packa
 check('release: still refuses a version not higher than the last release', /is not higher than the last release/.test(rel) && /already exists/.test(rel));
 check('release: the plan runs affected-areas in release mode (base: the last verified release)', /node scripts\/ci\/affected-areas\.mjs --release/.test(rel));
 check('release: a release always runs at least the fast checks (mode none counts as fast)', /none\) mode=fast/.test(rel));
+check('release: the area scripts run in one go (no --shard: Cut release keeps one job)', /node scripts\/ci\/run-areas\.mjs/.test(rel) && !/--shard/.test(rel));
 check('release: the area scripts run in the checks job', /\n  checks:\n[\s\S]*node scripts\/ci\/run-areas\.mjs --mode "\$MODE" --areas "\$AREAS"[\s\S]*\n  tag:\n/.test(rel));
 check('release: the tag message carries the marker line, written only by the tag job after the checks', /\n  tag:\n\s+needs: \[guard, checks\]/.test(rel) && /\n  tag:\n[\s\S]*printf '\\nchecks: areas-v2\\n'/.test(rel));
 // Finding 1: actions/checkout rewrites an annotated tag as lightweight; the guard must re-fetch it (forced) before it reads the type.
@@ -105,7 +124,7 @@ const catFile = prodGuard.search(/git cat-file -t "refs\/tags\/\$TAG"/);
 check('deploy-prod: the guard force re-fetches the tag before the annotated check (checkout makes it lightweight)', refetch >= 0 && catFile > refetch, `${refetch} ${catFile}`);
 check('deploy-prod: the tag re-fetch authenticates with a one-shot extraheader from env, masked', /GH_TOKEN: \$\{\{ github\.token \}\}/.test(prodGuard) && /::add-mask::/.test(prodGuard) && /http\.https:\/\/github\.com\/\.extraheader/.test(prodGuard));
 // Finding 2: Cut release runs every fast node script that pull requests run; derived from auth-checks.yml so the two cannot drift.
-const prJob = flows['auth-checks.yml'].slice(flows['auth-checks.yml'].indexOf('\n  fake-clerk:\n'), flows['auth-checks.yml'].indexOf('\n  real-clerk:'));
+const prJob = job;
 const prFast = [...prJob.matchAll(/^\s+run: node (scripts\/test-[a-z0-9.-]+\.mjs)\s*$/gm)].map((m) => m[1]);
 const relChecks = rel.slice(rel.indexOf('\n  checks:\n'), rel.indexOf('\n  tag:\n'));
 check('release: the checks job runs every fast node script that auth-checks.yml runs on a pull request', prFast.length > 20 && prFast.every((x) => relChecks.includes(`node ${x}`)), prFast.filter((x) => !relChecks.includes(`node ${x}`)).join(', '));

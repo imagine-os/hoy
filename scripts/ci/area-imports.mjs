@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// area-imports v2
+// area-imports v3
 // Source: Company OS tools/ci/area-imports.mjs. Website repos copy this file verbatim to
 // scripts/ci/area-imports.mjs (next to affected-areas.mjs); change it in Company OS and copy it again.
 // Docs: Company OS tools/ci/README.md, section "Imports cross areas".
@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_CONFIG, fileKind, importEdges, loadConfig, oneLine, resolveSpecifier, SOURCE } from "./affected-areas.mjs";
 
-export const VERSION = "area-imports v2";
+export const VERSION = "area-imports v3";
 export { resolveSpecifier };
 
 /** Import specifiers in a source text (static, export … from, import(), require(), CSS @import); globs left out. */
