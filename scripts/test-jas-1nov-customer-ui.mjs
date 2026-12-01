@@ -16,6 +16,8 @@
 //   held; the consent step after Retry offers "Continue for now"; only a validation naming the name field blames the name.
 // - review r1: cancelling from /app/booking/:id/change lands on /app/booking/:id with the notice (the route boundary keeps
 //   the page mounted across the path change); Buy more's pack rows are disabled while the consent hold is on.
+// - canceled classes: absent from browse (day and week) in es/en at 390 and 1280 px; the live poll that removes one,
+//   without writes, and the reload that restores it, once (es, 390 px).
 // Run: npm run build:production && node scripts/test-jas-1nov-customer-ui.mjs   (QA_PROD_DIST=<dir> to test another dir)
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
@@ -472,17 +474,21 @@ try {
       const contents = await text(page, '.session-calendar');
       check(`canceled browse ${lang}/${width}/${routeName}: scheduled remains, canceled absent`, contents.includes('Pulso') && !contents.includes('CANCELLED FIXTURE ONLY'), contents.slice(0,400));
     }
-    const batchCount = api.batches.length;
-    api.calendarCancelled = true;
-    await page.waitForTimeout(22_000);
-    await page.locator('.session-calendar').waitFor({ state: 'visible' });
-    await page.locator('.session-calendar .calendar-empty').first().waitFor({ state: 'visible' });
-    check(`canceled poll ${lang}/${width}: canceled session removed after refresh`, api.cancelledReads > 0 && !(await page.locator('.session-calendar').innerText()).includes('Pulso'));
-    check(`canceled poll ${lang}/${width}: no writes`, api.batches.length === batchCount);
-    api.calendarCancelled = false;
-    await page.reload();
-    await page.waitForTimeout(1200);
-    check(`canceled reload ${lang}/${width}: restored scheduled fixture visible`, (await text(page, '.session-calendar')).includes('Pulso'));
+    // The poll (one 22 s wait) runs for the first combination only: what it proves does not depend on the language or
+    // the width (owner 2026-12-01, pull request CI within 8 minutes).
+    if (lang === 'es' && width === 390) {
+      const batchCount = api.batches.length;
+      api.calendarCancelled = true;
+      await page.waitForTimeout(22_000);
+      await page.locator('.session-calendar').waitFor({ state: 'visible' });
+      await page.locator('.session-calendar .calendar-empty').first().waitFor({ state: 'visible' });
+      check(`canceled poll ${lang}/${width}: canceled session removed after refresh`, api.cancelledReads > 0 && !(await page.locator('.session-calendar').innerText()).includes('Pulso'));
+      check(`canceled poll ${lang}/${width}: no writes`, api.batches.length === batchCount);
+      api.calendarCancelled = false;
+      await page.reload();
+      await page.waitForTimeout(1200);
+      check(`canceled reload ${lang}/${width}: restored scheduled fixture visible`, (await text(page, '.session-calendar')).includes('Pulso'));
+    }
     await ctx.close();
   }
 
