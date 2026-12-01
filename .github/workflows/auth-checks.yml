@@ -43,8 +43,11 @@ name: Auth checks
 #          split over the areas jobs. The walk sees every import or the areas test fails (graphProblems in
 #          scripts/test-ci-areas.mjs).
 # Each areas job repeats about two minutes of setup; that buys the 8-minute limit (shards.budgetSeconds 330 plus
-# setup). Re-measure and move scripts between jobs in shards when run-areas warns that a job ran over its budget.
-# A push to main runs the fast job only (mode fast; the areas jobs do not run on push). Cut release runs the fast
+# setup). run-areas prints its timing warnings (a script over 1.5 times its recorded seconds, a job over budget) only
+# when the job finishes; a job stopped by timeout-minutes prints no summary and no warning, so read its times from the
+# step log. Then re-measure and move scripts between jobs in shards.
+# A push to main runs the fast job only (mode fast; the areas jobs do not run on push). A draft pull request runs no
+# job; marking it ready runs them. Cut release runs the fast
 # checks plus every area changed since the last verified release, in one job, on the exact commit it tags.
 # Auth checks does not build or check the review build (the npm build script without :production, owner 2026-12-01):
 # pages.yml builds and deploys it on push to main, and Auth checks no longer checks that it compiles. The spacing and
@@ -81,6 +84,8 @@ on:
       - .github/workflows/playbook-check.yml
       - scripts/check-agent-entry.sh
       - .claude/**
+    # Drafts run nothing (CI checklist A): ready_for_review starts the first run of a draft marked ready.
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       real_signup:
@@ -91,12 +96,15 @@ on:
 permissions:
   contents: read
 
+# Only pull request runs share a group (one per pull request) and cancel the older run; a push to main or a by-hand run
+# gets its own group and is never cancelled (CI checklist A).
 concurrency:
-  group: auth-checks-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-run-{0}-{1}', github.run_id, github.workflow) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   fake-clerk:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -131,15 +139,15 @@ jobs:
       - name: Production build
         if: steps.plan.outputs.mode != 'none'
         run: npm run build:production && cp -R dist "$RUNNER_TEMP/prod" && cp -R dist-private "$RUNNER_TEMP/prod-private"
-      # The lints that ran inside the review build's build script: the spacing baseline (exits 1 above
-      # scripts/spacing-baseline.json) and the operations manual's rules (docs/ops-manual/lint-baseline.json). They read
-      # sources only, nothing the builds generate.
+      # The lints that ran inside the review build's build script, as they ran there: the spacing lint gates (exits 1
+      # above scripts/spacing-baseline.json); the manual lint reports only (--report always exits 0). They read sources
+      # only, nothing the builds generate.
       - name: Spacing lint (raw spacing at or under its baseline)
         if: steps.plan.outputs.mode != 'none'
         run: node scripts/spacing-lint.mjs --report
-      - name: Manual lint (the operations manual's rules)
+      - name: Manual lint (the operations manual's rules; reports only)
         if: steps.plan.outputs.mode != 'none'
-        run: node scripts/manual-lint.mjs
+        run: node scripts/manual-lint.mjs --report
       # Node-level checks (about 35 s together): every pull request that touches anything a check reads runs them.
       # They run on the production build in dist/.
       - name: Identity rules
@@ -263,7 +271,7 @@ jobs:
     # chosen script in this job). The browser checks read the production build from QA_PROD_DIST, with its private
     # docs pack beside it.
     name: areas (${{ matrix.shard }})
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 8
     strategy:
