@@ -15,6 +15,7 @@
 // Run: node scripts/test-ci-areas.mjs
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { buildGraph, classify, configProblems, graphProblems, matchGlob, validateConfig } from './ci/affected-areas.mjs';
 import { importProblems } from './ci/area-imports.mjs';
 import { matrixProblems } from './ci/run-areas.mjs';
@@ -68,6 +69,8 @@ check('the workflow has an areas job whose matrix is exactly 1..shards.jobs.leng
 const mp = matrixProblems(config, matrix ?? null);
 check('matrixProblems: the areas job\'s matrix.shard list runs every shards job exactly once', areasJob !== '' && mp.length === 0, mp.join('; '));
 check('the areas matrix does not stop the other jobs when one fails (fail-fast: false)', /\n\s+fail-fast: false\n/.test(areasJob));
+check('the areas matrix has no include: or exclude: (they change the job list behind shard)', areasJob !== '' && !/\n\s+(include|exclude):/.test(areasJob));
+check('the areas jobs are named areas (<job number>), as the Company OS README and checklist call them', /\n    name: areas \(\$\{\{ matrix\.shard \}\}\)\n/.test(areasJob), /\n    name: ([^\n]*)/.exec(areasJob)?.[1]);
 const areaSteps = areasJob.split('\n      - ');
 const areaStep = (re) => areaSteps.findIndex((s) => re.test(s));
 const planCall = areaStep(/node scripts\/ci\/run-areas\.mjs [^\n]*--plan/);
@@ -75,23 +78,35 @@ const firstInstall = areaStep(/npm ci/);
 const runCall = areaSteps.findIndex((s) => /run: node scripts\/ci\/run-areas\.mjs [^\n]*--shard "\$SHARD"\s*$/m.test(s) && !/--plan/.test(s));
 check('the areas job runs run-areas.mjs with --shard, the job number through env', runCall >= 0 && /SHARD: \$\{\{ matrix\.shard \}\}/.test(areaSteps[runCall] ?? ''), areaSteps[runCall]);
 check('the areas job asks run-areas.mjs --plan for its share before any install', planCall >= 0 && firstInstall > planCall && /SHARD: \$\{\{ matrix\.shard \}\}/.test(areaSteps[planCall] ?? ''), `${planCall} ${firstInstall}`);
-check('the areas job skips install, build and run when its share is empty (count != \'0\')', firstInstall >= 0 && areaSteps.slice(firstInstall).filter((s) => /run: /.test(s)).every((s) => /if: steps\.[a-z-]+\.outputs\.count != '0'/.test(s)));
+const planId = /\n\s*id: ([A-Za-z0-9_-]+)\n/.exec(`\n${areaSteps[planCall] ?? ''}\n`)?.[1] ?? /^id: ([A-Za-z0-9_-]+)$/m.exec(areaSteps[planCall] ?? '')?.[1];
+check('the areas job skips install, build and run when its share is empty (count != \'0\' of the step that ran --plan)', !!planId && firstInstall >= 0 && areaSteps.slice(firstInstall).filter((s) => /run: /.test(s)).every((s) => s.includes(`if: steps.${planId}.outputs.count != '0'`)), String(planId));
 check('the areas job does not run on a push to main (mode fast: no area checks)', /\n    if: github\.event_name != 'push'\n/.test(areasJob));
 // Auth checks never builds the review build (owner 2026-12-01): pages.yml builds and deploys it on push to main. The
 // exact command only: `npm run build:production` is the production build every job needs.
 const reviewBuilds = Object.entries(jobs).filter(([, t]) => /npm run build(?![:\w-])/.test(t)).map(([n]) => n);
 check('no job in auth-checks.yml runs npm run build (the review build)', reviewBuilds.length === 0, reviewBuilds.join(', '));
+// …nor vite build directly (npx vite build, vite build) without VITE_HOY_BUILD=production on the same command.
+const viteReview = wf.split('\n').filter((l) => !/^\s*#/.test(l) && /\bvite\s+build\b/.test(l) && !/VITE_HOY_BUILD=production/.test(l));
+check('no job in auth-checks.yml runs vite build for the review build', viteReview.length === 0, viteReview.join(' | '));
 // Every job that can run on a pull request (not by hand only) ends within 8 minutes; every job has a limit.
 for (const [name, text] of Object.entries(jobs)) {
   const minutes = Number(/\n    timeout-minutes: (\d+)\n/.exec(text)?.[1] ?? NaN);
-  const byHand = /\n    if: github\.event_name == 'workflow_dispatch'/.test(text);
+  // By hand only: the job's if is exactly the dispatch test, or that and real_signup (no ||, no other prefix match).
+  const cond = /\n    if: ([^\n]*)\n/.exec(text)?.[1]?.trim();
+  const byHand = ["github.event_name == 'workflow_dispatch'", "github.event_name == 'workflow_dispatch' && inputs.real_signup"].includes(cond);
   check(`job ${name}: has timeout-minutes${byHand ? ' (by hand only)' : ' of 8 or less (runs on pull requests)'}`, Number.isInteger(minutes) && (byHand || minutes <= 8), String(minutes));
 }
-check('shards.budgetSeconds plus 120 s of setup fits in 8 minutes (<= 480)', Number.isInteger(shards?.budgetSeconds) && shards.budgetSeconds + 120 <= 480, String(shards?.budgetSeconds));
+const areasTimeout = Number(/\n    timeout-minutes: (\d+)\n/.exec(areasJob)?.[1] ?? NaN);
+check('shards.budgetSeconds plus 120 s of setup fits in the areas job\'s timeout-minutes', Number.isInteger(shards?.budgetSeconds) && Number.isInteger(areasTimeout) && shards.budgetSeconds + 120 <= areasTimeout * 60, `${shards?.budgetSeconds} + 120 vs ${areasTimeout} min`);
 const areaScriptNames = [...new Set(Object.values(config.areas).flatMap((a) => a.scripts.map((x) => (typeof x === 'string' ? x : x.name))))];
 const inShards = shardJobs.flatMap((j) => Object.keys(j ?? {}));
 const onceEach = areaScriptNames.filter((s) => inShards.filter((x) => x === s).length !== 1);
 check('every area script is in exactly one shard, and every shard script is an area script', shardJobs.length > 0 && onceEach.length === 0 && inShards.every((s) => areaScriptNames.includes(s)), onceEach.join(', '));
+// The lints that ran inside the review build still gate pull requests: the spacing baseline and the manual's rules.
+for (const cmd of ['node scripts/spacing-lint.mjs --report', 'node scripts/manual-lint.mjs']) {
+  const step = job.split('\n      - ').find((s) => new RegExp(`run: ${cmd.replace(/[.]/g, '\\.')}$`, 'm').test(s)) ?? '';
+  check(`the fast job runs ${cmd} (unless the plan says none)`, /if: steps\.plan\.outputs\.mode != 'none'/.test(step), step);
+}
 const buildsStep = job.split('\n      - ').find((s) => /run: node scripts\/test-auth-builds\.mjs$/m.test(s)) ?? '';
 check('the fast job runs test-auth-builds.mjs on the production build only (QA_PROD_ONLY, QA_PROD_DIST)', /QA_PROD_ONLY: '1'/.test(buildsStep) && /QA_PROD_DIST: \$\{\{ runner\.temp \}\}\/prod$/m.test(buildsStep), buildsStep);
 
@@ -157,13 +172,26 @@ expect('a workflow', ['.github/workflows/release.yml'], 'all');
 // Other workflows cannot change what Auth checks or Cut release run: their files are ignored. The five that build,
 // check or deploy are shared, and shared is decided first.
 for (const f of ['auth-checks', 'release', 'deploy-test', 'deploy-prod', 'pages']) expect(`the ${f} workflow`, [`.github/workflows/${f}.yml`], 'all');
-expect('another workflow (a QA workflow)', ['.github/workflows/timetable-qa.yml'], 'none');
-expect('a new workflow of another kind', ['.github/workflows/meta-dev-pixel-diagnostic.yml'], 'none');
+// fast, not none: test-release-wiring.mjs (a fast step) scans every workflow's token handling.
+expect('another workflow (a QA workflow)', ['.github/workflows/timetable-qa.yml'], 'fast');
+expect('a new workflow of another kind', ['.github/workflows/meta-dev-pixel-diagnostic.yml'], 'fast');
+// Auth checks itself does not run for it (paths-ignore), so the plan agrees: none.
+expect('the playbook check workflow (in auth-checks.yml paths-ignore)', ['.github/workflows/playbook-check.yml'], 'none');
 // Node checks only other QA workflows run (client-teacher-schedule-qa, email-duplicate-alert-qa); neither Auth checks
-// nor Cut release runs them, directly or through another script.
+// nor Cut release runs them, directly or through another script: the scripts the two workflows run (their node steps
+// and every area script) and everything those import (relative imports, followed) leave them out.
+const ranBy = new Set([...wf.matchAll(/node (scripts\/[A-Za-z0-9_./-]+\.mjs)/g), ...read('.github/workflows/release.yml').matchAll(/node (scripts\/[A-Za-z0-9_./-]+\.mjs)/g)].map((m) => m[1]));
+for (const a of Object.values(config.areas)) for (const x of a.scripts) ranBy.add(typeof x === 'string' ? x : x.name);
+const reached = new Set();
+const walk = (f) => {
+  if (reached.has(f) || !existsSync(f) || !/\.(mjs|js|ts|tsx|cjs)$/.test(f)) return;
+  reached.add(f);
+  for (const m of read(f).matchAll(/(?:from|import)\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g)) walk(join(dirname(f), m[1]));
+};
+for (const f of ranBy) walk(f);
 for (const f of ['test-email-duplicate-alert', 'test-schedule-export-context', 'test-schedule-export']) {
   expect(`${f}.mjs (another QA workflow's check)`, [`scripts/${f}.mjs`], 'none');
-  check(`${f}.mjs: neither Auth checks nor Cut release runs it`, !wf.includes(`${f}.mjs`) && !read('.github/workflows/release.yml').includes(`${f}.mjs`));
+  check(`${f}.mjs: neither Auth checks nor Cut release runs it, directly or through an import`, ranBy.size > 20 && !reached.has(`scripts/${f}.mjs`));
 }
 expect('a shared QA helper', ['scripts/lib/launch-qa.mjs'], 'all');
 expect('the browser checks\' fake Clerk', ['scripts/fixtures/fake-clerk.js'], 'all');

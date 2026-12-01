@@ -81,6 +81,21 @@ for (const [name, list, at] of [['fast', steps, plan], ['areas', aSteps, aPlan]]
   check(`ci-push the ${name} job's plan step reads the event name through env, not interpolated`, /EVENT_NAME: \$\{\{ github\.event_name \}\}/.test(list[at] ?? '') && /"\$EVENT_NAME" = push/.test(list[at] ?? '') && /mode=fast/.test(list[at] ?? ''), list[at]);
   check(`ci-push on push the ${name} job's plan gives mode fast without diffing`, /if \[ "\$EVENT_NAME" = push \]; then[\s\S]*echo "mode=fast" >> "\$GITHUB_OUTPUT"[\s\S]*else[\s\S]*affected-areas\.mjs --base "\$BASE_SHA" --head "\$HEAD_SHA"/.test(list[at] ?? ''), list[at]);
 }
+// On push the plan writes mode=fast and areas=[] without diffing; run-areas accepts that output (an empty --areas exits 2).
+{
+  const { execFileSync, spawnSync } = await import('node:child_process');
+  const { mkdtempSync, readFileSync: rf } = await import('node:fs');
+  const { tmpdir } = await import('node:os'); const { join } = await import('node:path');
+  for (const [name, list, at] of [['fast', steps, plan], ['areas', aSteps, aPlan]]) {
+    const body = /run: \|\n((?:\s{10,}.*\n?)+)/.exec(list[at] ?? '')?.[1] ?? '';
+    const out = join(mkdtempSync(join(tmpdir(), 'ghout-')), 'out');
+    execFileSync('bash', ['-c', 'touch "$GITHUB_OUTPUT"; ' + body], { env: { PATH: process.env.PATH, GITHUB_OUTPUT: out, EVENT_NAME: 'push' } });
+    const got = Object.fromEntries(rf(out, 'utf8').trim().split('\n').map((l) => l.split(/=(.*)/s).slice(0, 2)));
+    check(`ci-push on push the ${name} job's plan writes mode=fast and areas=[]`, got.mode === 'fast' && got.areas === '[]', JSON.stringify(got));
+    const r = spawnSync(process.execPath, ['scripts/ci/run-areas.mjs', '--mode', got.mode ?? '', '--areas', got.areas ?? '', '--shard', '1', '--plan'], { encoding: 'utf8', env: { PATH: process.env.PATH } });
+    check(`ci-push run-areas accepts the ${name} job's push plan (exit 0, nothing to run)`, r.status === 0, (r.stdout + r.stderr).trim());
+  }
+}
 check('ci-push the areas jobs do not run on a push to main (mode fast: no area check runs)', /\n    if: github\.event_name != 'push'\n/.test(areasJob));
 check('ci-push the production-build artifact stays workflow_dispatch only (unchanged on push)', /uses: actions\/upload-artifact@[0-9a-f]{40} # v\d+\n\s+if: github\.event_name == 'workflow_dispatch'/.test(job));
 
