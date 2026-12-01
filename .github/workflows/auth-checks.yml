@@ -44,8 +44,9 @@ name: Auth checks
 # setup). Re-measure and move scripts between jobs in shards when run-areas warns that a job ran over its budget.
 # A push to main runs the fast job only (mode fast; the areas jobs do not run on push). Cut release runs the fast
 # checks plus every area changed since the last verified release, in one job, on the exact commit it tags.
-# Auth checks does not build or test the review build (the npm build script without :production): pages.yml builds and deploys it on push to
-# main, and no pull request check covers it (owner, 2026-12-01).
+# Auth checks does not build or test the review build (the npm build script without :production, owner 2026-12-01):
+# pages.yml builds and deploys it on push to main, and no pull request check covers it, not even that it compiles. The
+# spacing and manual lints ran inside that build, so pull requests no longer run them either.
 #
 # Muted 2026-10-30: real-clerk runs only by hand (Run workflow) until it passes. Its last run got past Clerk's
 # CAPTCHA but Clerk refused the code step: POST /v1/client/sign_ups/<id>/prepare_verification → 400
