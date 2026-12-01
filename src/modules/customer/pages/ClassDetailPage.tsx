@@ -96,7 +96,7 @@ export function ClassDetailPage() {
   const openPhase = SERVER_RULES ? phase === 'open' || phase === 'full' : sessionAdmissionAvailable(s, m, s.template_id ? { id: s.template_id, active: joined.templateActive } : undefined, now);
   // Lane Y1: a class without a class type is not open for booking, here as on the schedule's tile.
   const noClassType = !m && (SERVER_RULES ? openPhase : sessionUnavailableReason(joined, now) === 'no_class_type');
-  const publicClosed = openPhase && !noClassType && publicBookingClosed(s.starts_at);
+  const publicClosed = openPhase && !noClassType && !myBooking && publicBookingClosed(s.starts_at);
   const admissionAvailable = openPhase && !noClassType && !publicClosed;
   const unavailableReason = publicClosed ? 'public_booking_closed' : noClassType ? 'no_class_type' : SERVER_RULES ? phase : sessionUnavailableReason(joined, now) ?? 'unavailable';
 

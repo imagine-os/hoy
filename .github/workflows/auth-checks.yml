@@ -207,6 +207,9 @@ jobs:
       - name: "Review round 2 fixes (Hoy 12 Nov: one title table for server and browser, check-in follows the clock, decline hint)"
         if: steps.plan.outputs.mode != 'none'
         run: node scripts/test-hoy-12nov-r2.mjs
+      - name: Online booking cutoff (the 6/7 December boundary in studio time)
+        if: steps.plan.outputs.mode != 'none'
+        run: node scripts/test-public-booking-cutoff.mjs
       - name: Classes start at any minute (Hoy 12 Nov, owner)
         if: steps.plan.outputs.mode != 'none'
         run: node scripts/test-any-start-time.mjs

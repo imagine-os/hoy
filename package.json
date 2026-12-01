@@ -34,6 +34,7 @@
     "test:fix-12nov": "node scripts/test-hoy-12nov-fix.mjs",
     "test:r1-12nov": "node scripts/test-hoy-12nov-r1.mjs",
     "test:r2-12nov": "node scripts/test-hoy-12nov-r2.mjs",
+    "test:public-booking-cutoff": "node scripts/test-public-booking-cutoff.mjs",
     "test:any-start-time": "node scripts/test-any-start-time.mjs",
     "test:seo:ui": "node scripts/test-seo-ui.mjs",
     "test:vouchers": "node --experimental-strip-types scripts/test-vouchers.mjs",
