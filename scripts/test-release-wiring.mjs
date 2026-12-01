@@ -31,7 +31,7 @@ check('L1, L9 recorded as known limits (the signed-out strip\'s two shapes; the 
 // ── L7, CI by area ────────────────────────────────────────────────────────────────────────────────────────────────
 // The checks the branch added or changed still run: in auth-checks.yml, either as a fast step of the fake-clerk job
 // (always) or as an area script (scripts/ci/areas.json), run by scripts/ci/run-areas.mjs in the areas jobs: a matrix,
-// one job per areas.json shards item, each with its own plan and setup (owner 2026-12-01: pull request CI within 8
+// one job per areas.json shards item, each with its own plan and setup (owner 2026-12-01: Auth checks within 8
 // minutes). Auth checks never builds the review build (pages.yml does, on push to main).
 const wf = readFileSync('.github/workflows/auth-checks.yml', 'utf8');
 const jobsOf = (text) => Object.fromEntries(text.slice(text.indexOf('\njobs:\n') + 7).split(/\n(?=  [A-Za-z0-9_-]+:\n)/).map((j) => [/^\s*([A-Za-z0-9_-]+):/.exec(j)?.[1], j]));

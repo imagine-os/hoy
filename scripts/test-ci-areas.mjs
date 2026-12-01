@@ -8,10 +8,10 @@
 // - no file in an area is imported from outside it (area-imports, the shared import guard);
 // - v2: src/ is classified by its importers (graph in areas.json): graphProblems finds no import the walk cannot see,
 //   and pinned files land where they should (a module page → its areas, the app shell → all).
-// - v3 (owner 2026-12-01, pull request CI within 8 minutes): the area scripts run in a matrix of parallel jobs
+// - v3 (owner 2026-12-01, Auth checks within 8 minutes): the area scripts run in a matrix of parallel jobs
 //   (areas.json shards, run-areas.mjs --shard), each planning its share before installing; every job that runs on a
 //   pull request has timeout-minutes 8 or less; the budget fits; no job builds the review build (pages.yml does, on
-//   push to main); other workflows' files are ignored.
+//   push to main); the lints run; other workflows' files plan fast.
 // Run: node scripts/test-ci-areas.mjs
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -51,13 +51,13 @@ const jobs = jobsOf(wf);
 const job = jobs['fake-clerk'] ?? '';
 const areasJob = jobs.areas ?? '';
 // The scripts the workflow runs unconditionally: the fast job's steps (fake-clerk). The area scripts run in the areas
-// jobs (a matrix, one job per shards.jobs item: owner 2026-12-01, pull request CI within 8 minutes).
+// jobs (a matrix, one job per shards.jobs item: owner 2026-12-01, Auth checks within 8 minutes).
 const fastScripts = [...job.matchAll(/^\s+run: node (scripts\/test-[a-z0-9.-]+\.mjs)\s*$/gm)].map((m) => m[1]);
 check('the fast job (fake-clerk) has the fast steps', fastScripts.length > 0, String(fastScripts.length));
 check('the fast job does not run the area scripts (run-areas.mjs runs in the areas jobs only)', job !== '' && !job.includes('run-areas.mjs'));
 check('the by-hand real-clerk and real-signup jobs still run test-auth-real-clerk', /\n  real-clerk:[\s\S]*node scripts\/test-auth-real-clerk\.mjs\n[\s\S]*\n  real-signup:[\s\S]*node scripts\/test-auth-real-clerk\.mjs --real-api/.test(wf));
 
-// ── Pull request CI within 8 minutes (owner 2026-12-01) ─────────────────────────────────────────────────────────────
+// ── Auth checks within 8 minutes (owner 2026-12-01) ─────────────────────────────────────────────────────────────────
 // The area scripts are split into parallel jobs (areas.json shards, run-areas.mjs --shard); each job repeats the setup.
 const shards = config.shards;
 const shardJobs = Array.isArray(shards?.jobs) ? shards.jobs : [];
