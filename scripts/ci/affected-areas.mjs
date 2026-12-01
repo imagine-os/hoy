@@ -227,7 +227,17 @@ const isSeconds = (v) => typeof v === "number" && Number.isFinite(v) && v > 0;
  * shards: {budgetSeconds, jobs: [{script: seconds}]}. Every area script is in exactly one job, every job script is an
  * area script, and no job's recorded seconds add up to more than budgetSeconds.
  */
-function shardConfigProblems(config, problems) {
+export const MAX_SHARD_PROBLEMS = 50;
+
+function shardConfigProblems(config, all) {
+  const problems = [];
+  shardProblemList(config, problems);
+  all.push(...problems.slice(0, MAX_SHARD_PROBLEMS));
+  if (problems.length > MAX_SHARD_PROBLEMS) all.push(`shards: and ${problems.length - MAX_SHARD_PROBLEMS} more problems`);
+  return all;
+}
+
+function shardProblemList(config, problems) {
   const sh = config.shards;
   if (!isObject(sh)) return problems.push("shards: must be an object with budgetSeconds and jobs");
   for (const key of Object.keys(sh)) if (!SHARD_KEYS.includes(key)) problems.push(`shards: unknown key ${quote(key)}`);
@@ -267,7 +277,7 @@ function shardConfigProblems(config, problems) {
       if (jobOf.has(script)) problems.push(`shards: ${quote(script)} is in jobs ${jobOf.get(script)} and ${i + 1}`);
       else jobOf.set(script, i + 1);
     }
-    if (budgetOk && sum > budget) problems.push(`${at}: ${Math.round(sum * 1000) / 1000} seconds is over budgetSeconds ${budget}`);
+    if (budgetOk && sum > budget) problems.push(`${at}: ${Math.ceil(sum * 1000) / 1000} seconds is over budgetSeconds ${budget}`);
   }
   for (const script of listed) if (!jobOf.has(script)) problems.push(`shards: ${quote(script)} is in no job`);
   return problems;

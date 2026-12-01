@@ -58,24 +58,64 @@ export function parseShard(text) {
   return Number(text);
 }
 
-/**
- * The scripts job n (1-based) runs: those of `scripts` (from scriptsFor) listed in config.shards.jobs[n-1], in the
- * order given. Throws when the config has no shards or there is no job n.
- */
-export function shardFor(config, scripts, n) {
-  const jobs = config?.shards?.jobs;
+const isPlainObject = (x) => typeof x === "object" && x !== null && !Array.isArray(x);
+
+/** Job n (1-based) of config.shards.jobs: {script: seconds}. Throws a clear error on no shards, no job n or a bad job. */
+export function shardJob(config, n) {
+  const jobs = isPlainObject(config?.shards) ? config.shards.jobs : undefined;
   if (!Array.isArray(jobs)) throw new Error("--shard needs shards in areas.json, and it has no shards");
   if (!Number.isInteger(n) || n < 1) throw new Error(`--shard must be a whole job number from 1, got ${JSON.stringify(String(n))}`);
   if (n > jobs.length) throw new Error(`--shard: there is no job ${n}: areas.json shards has ${jobs.length} job(s)`);
   const job = jobs[n - 1];
+  if (!isPlainObject(job)) throw new Error(`--shard: areas.json shards job ${n} is not an object (configProblems names the problem)`);
+  return job;
+}
+
+/**
+ * The scripts job n (1-based) runs: those of `scripts` (from scriptsFor) listed in config.shards.jobs[n-1], in the
+ * order given. Throws as shardJob does.
+ */
+export function shardFor(config, scripts, n) {
+  const job = shardJob(config, n);
   return scripts.filter((s) => Object.hasOwn(job, s.name));
+}
+
+const show = (v) => (v === undefined ? "undefined" : oneLine(JSON.stringify(v) ?? String(v)).slice(0, 100));
+
+/**
+ * Problems with a workflow's shard matrix, for a website's own test (empty = fine): it must hold exactly the whole
+ * numbers 1 to shards.jobs.length, each once. A short matrix runs fewer checks and still shows green.
+ */
+export function matrixProblems(config, matrixShards) {
+  const jobs = isPlainObject(config?.shards) && Array.isArray(config.shards.jobs) ? config.shards.jobs : null;
+  if (!jobs) return ["matrix: areas.json has no shards"];
+  if (!Array.isArray(matrixShards)) return ["matrix: must be an array of job numbers"];
+  const problems = [];
+  const n = jobs.length;
+  if (matrixShards.length !== n) problems.push(`matrix: has ${matrixShards.length} entries, areas.json shards has ${n} jobs`);
+  const seen = new Set();
+  for (let i = 0; i < matrixShards.length; i++) {
+    const v = matrixShards[i];
+    if (!Number.isInteger(v) || v < 1) {
+      problems.push(`matrix: entry ${i + 1} is ${show(v)}, not a whole job number`);
+      continue;
+    }
+    if (v > n) problems.push(`matrix: ${v} is not a job: areas.json shards has ${n} jobs`);
+    else if (seen.has(v)) problems.push(`matrix: job ${v} is listed more than once`);
+    seen.add(v);
+  }
+  for (let j = 1; j <= n; j++) if (!seen.has(j)) problems.push(`matrix: job ${j} is missing: its scripts would never run`);
+  return [...new Set(problems)];
 }
 
 function parseArgs(argv) {
   const opts = { config: DEFAULT_CONFIG, areas: "[]", plan: false };
   const valued = { "--mode": "mode", "--areas": "areas", "--config": "config", "--shard": "shard" };
+  const given = new Set();
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    if ((a === "--plan" || Object.hasOwn(valued, a)) && given.has(a)) throw new Error(`${a} is given more than once`);
+    given.add(a);
     if (a === "--plan") {
       opts.plan = true;
       continue;
@@ -107,8 +147,8 @@ export function main(argv = process.argv.slice(2)) {
     const config = loadConfig(opts.config);
     runner = config.runner ?? DEFAULT_RUNNER;
     if (opts.shard !== undefined) {
-      shardFor(config, [], opts.shard); // the shard errors come first, in every mode
-      job = { n: opts.shard, of: config.shards.jobs.length, seconds: config.shards.jobs[opts.shard - 1], budget: config.shards.budgetSeconds };
+      // The shard errors come first, in every mode.
+      job = { n: opts.shard, of: config.shards?.jobs?.length, seconds: shardJob(config, opts.shard), budget: config.shards.budgetSeconds };
     }
     scripts = scriptsFor(config, opts.mode, opts.areas);
     if (job) scripts = shardFor(config, scripts, job.n);

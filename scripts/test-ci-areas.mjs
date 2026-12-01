@@ -17,6 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { buildGraph, classify, configProblems, graphProblems, matchGlob, validateConfig } from './ci/affected-areas.mjs';
 import { importProblems } from './ci/area-imports.mjs';
+import { matrixProblems } from './ci/run-areas.mjs';
 
 let failed = 0;
 const check = (label, ok, detail = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}${detail && !ok ? ` — ${detail}` : ''}`); if (!ok) failed++; };
@@ -62,6 +63,10 @@ const shardJobs = Array.isArray(shards?.jobs) ? shards.jobs : [];
 check('areas.json splits the area scripts into parallel jobs (shards)', shardJobs.length > 0, JSON.stringify(shards ?? null));
 const matrix = /\n\s+shard: \[([0-9, ]*)\]/.exec(areasJob)?.[1]?.split(',').map((x) => Number(x.trim()));
 check('the workflow has an areas job whose matrix is exactly 1..shards.jobs.length', areasJob !== '' && shardJobs.length > 0 && JSON.stringify(matrix) === JSON.stringify(shardJobs.map((_, i) => i + 1)), `${JSON.stringify(matrix)} for ${shardJobs.length} job(s)`);
+// The shared script's own check (run-areas.mjs v3): a matrix shorter than shards.jobs, with a gap or a duplicate would
+// drop a job's scripts with a green result.
+const mp = matrixProblems(config, matrix ?? null);
+check('matrixProblems: the areas job\'s matrix.shard list runs every shards job exactly once', areasJob !== '' && mp.length === 0, mp.join('; '));
 check('the areas matrix does not stop the other jobs when one fails (fail-fast: false)', /\n\s+fail-fast: false\n/.test(areasJob));
 const areaSteps = areasJob.split('\n      - ');
 const areaStep = (re) => areaSteps.findIndex((s) => re.test(s));
