@@ -2,7 +2,8 @@
 # release tag, so every tag looks the same and nobody has to remember the message format.
 #
 #   "Run workflow" (version X.Y.Z, one-line summary)
-#       ─► guard (main, version format, not taken, higher than the last tag, company-os.json valid)
+#       ─► guard (main, version format, not taken, higher than the last tag, company-os.json valid; it also plans
+#                 once which areas changed since the last verified release)
 #       ─► checks (the deploy gate: server, test gate, docs gate, deploy wiring, build, bundle, node-level checks)
 #          and, at the same time, areas (1) to areas (5): the browser checks of the Auth checks areas changed
 #          since the last verified release, split as in scripts/ci/areas.json shards
@@ -14,8 +15,8 @@
 # tag is the version, and every release build stamps it (RELEASE_TAG; /health and the Hub report it).
 # Then deploy it: Actions -> "Deploy web (prod)" -> Use workflow from -> Tags -> the new tag, after the
 # Company OS release it requires is live. Deploy test and Deploy prod reuse this run's checks for the
-# exact commit (scripts/release-check-reuse.mjs: the run and its guard, checks and tag jobs all passed; the tag
-# job cannot pass unless every areas job did).
+# exact commit (scripts/release-check-reuse.mjs: the run and every job of it passed, with exactly one guard, checks
+# and tag job and one areas job per areas.json shards item).
 #
 # CI by area (Company OS tools/ci): the checks compare this commit with the newest earlier v* tag whose
 # message carries "checks: areas-v2" (written only by the tag job below, after the checks passed). Without
@@ -61,6 +62,8 @@ jobs:
     outputs:
       sha: ${{ steps.check.outputs.sha }}
       requires: ${{ steps.check.outputs.requires }}
+      mode: ${{ steps.mode.outputs.mode }}
+      areas: ${{ steps.plan.outputs.areas }}
     steps:
       - name: Run from main, with a well-formed version
         run: |
@@ -104,6 +107,23 @@ jobs:
           echo "requires=$requires" >> "$GITHUB_OUTPUT"
           echo "Last release: ${last:-none} · new: $tag at $GITHUB_SHA · requires Company OS $requires"
 
+      # One plan for the whole run: the checks job and every areas job read it from this job's outputs, so they
+      # cannot disagree. The planner needs no install (node built-ins and git only).
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Plan (areas changed since the last verified release)
+        id: plan
+        run: node scripts/ci/affected-areas.mjs --release --head "$GITHUB_SHA"
+      - name: A release always runs at least the fast checks
+        id: mode
+        env:
+          PLAN_MODE: ${{ steps.plan.outputs.mode }}
+        run: |
+          case "$PLAN_MODE" in none) mode=fast ;; fast|areas|all) mode="$PLAN_MODE" ;; *) mode=all ;; esac
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "Release checks: $mode"
+
   checks:
     needs: guard
     runs-on: ubuntu-24.04
@@ -122,17 +142,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - name: Plan (areas changed since the last verified release)
-        id: plan
-        run: node scripts/ci/affected-areas.mjs --release --head "$SHA"
-      - name: A release always runs at least the fast checks
-        id: mode
-        env:
-          PLAN_MODE: ${{ steps.plan.outputs.mode }}
-        run: |
-          case "$PLAN_MODE" in none) mode=fast ;; fast|areas|all) mode="$PLAN_MODE" ;; *) mode=all ;; esac
-          echo "mode=$mode" >> "$GITHUB_OUTPUT"
-          echo "Release checks: $mode"
       - run: npm ci
       - run: npm ci --prefix server
       - name: Company OS requirement
@@ -191,11 +200,11 @@ jobs:
       # The review build still compiles here when an area changed (pages.yml deploys it; its build script also runs the
       # spacing lint). No check reads it. The browser checks run in the areas jobs below.
       - name: Review build (compiles; no area check reads it)
-        if: steps.mode.outputs.mode == 'areas' || steps.mode.outputs.mode == 'all'
+        if: needs.guard.outputs.mode == 'areas' || needs.guard.outputs.mode == 'all'
         run: npm run build
 
   # The browser checks, as in Auth checks: one job per areas.json shards item (run-areas.mjs --shard), beside the checks
-  # job. Each job plans for itself (the same two steps as the checks job), asks run-areas.mjs --plan for its share and
+  # job. Each job takes the guard job's plan, asks run-areas.mjs --plan for its share and
   # stops before installing when the share is empty. The browser checks read the production build from QA_PROD_DIST,
   # with its private docs pack beside it. The tag job needs every one of these jobs.
   areas:
@@ -222,22 +231,11 @@ jobs:
         # empty share installs nothing.
         with:
           node-version: 24
-      - name: Plan (areas changed since the last verified release)
-        id: plan
-        run: node scripts/ci/affected-areas.mjs --release --head "$SHA"
-      - name: A release always runs at least the fast checks
-        id: mode
-        env:
-          PLAN_MODE: ${{ steps.plan.outputs.mode }}
-        run: |
-          case "$PLAN_MODE" in none) mode=fast ;; fast|areas|all) mode="$PLAN_MODE" ;; *) mode=all ;; esac
-          echo "mode=$mode" >> "$GITHUB_OUTPUT"
-          echo "Release checks: $mode"
       - name: This job's share of the area scripts
         id: share
         env:
-          MODE: ${{ steps.mode.outputs.mode }}
-          AREAS: ${{ steps.plan.outputs.areas }}
+          MODE: ${{ needs.guard.outputs.mode }}
+          AREAS: ${{ needs.guard.outputs.areas }}
           SHARD: ${{ matrix.shard }}
         run: node scripts/ci/run-areas.mjs --mode "$MODE" --areas "$AREAS" --shard "$SHARD" --plan
       - if: steps.share.outputs.count != '0'
@@ -258,8 +256,8 @@ jobs:
       - name: Area checks (scripts/ci/areas.json, this job's share)
         if: steps.share.outputs.count != '0'
         env:
-          MODE: ${{ steps.mode.outputs.mode }}
-          AREAS: ${{ steps.plan.outputs.areas }}
+          MODE: ${{ needs.guard.outputs.mode }}
+          AREAS: ${{ needs.guard.outputs.areas }}
           SHARD: ${{ matrix.shard }}
           QA_PROD_DIST: ${{ runner.temp }}/prod
         run: node scripts/ci/run-areas.mjs --mode "$MODE" --areas "$AREAS" --shard "$SHARD"
