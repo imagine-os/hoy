@@ -2,17 +2,21 @@
 # release tag, so every tag looks the same and nobody has to remember the message format.
 #
 #   "Run workflow" (version X.Y.Z, one-line summary)
-#       ─► guard (main, version format, not taken, higher than the last tag, company-os.json valid)
-#       ─► checks (the deploy gate: server, test gate, docs gate, deploy wiring, build, bundle; then the
-#                  Auth checks areas changed since the last verified release)
-#       ─► tag (annotated, on the exact commit that was checked, with the marker "checks: areas-v2") ─► summary
+#       ─► guard (main, version format, not taken, higher than the last tag, company-os.json valid; it also plans
+#                 once which areas changed since the last verified release)
+#       ─► checks (the deploy gate: server, test gate, docs gate, deploy wiring, build, bundle, node-level checks)
+#          and, at the same time, areas (1) to areas (5): the browser checks of the Auth checks areas changed
+#          since the last verified release, split as in scripts/ci/areas.json shards
+#       ─► tag (annotated, on the exact commit that was checked, with the marker "checks: areas-v2"; it needs the
+#               checks job and every areas job) ─► summary
 #
 # How to run it: Actions -> "Cut release" -> Run workflow -> keep "Branch: main" -> version (e.g.
 # 0.26.0, without the v) -> summary -> Run. No version-bump pull request (owner decision Q1, 2026-11-18): the
 # tag is the version, and every release build stamps it (RELEASE_TAG; /health and the Hub report it).
 # Then deploy it: Actions -> "Deploy web (prod)" -> Use workflow from -> Tags -> the new tag, after the
 # Company OS release it requires is live. Deploy test and Deploy prod reuse this run's checks for the
-# exact commit (scripts/release-check-reuse.mjs: the run and its guard, checks and tag jobs all passed).
+# exact commit (scripts/release-check-reuse.mjs: the run and every job of it passed, with exactly one guard, checks
+# and tag job and one areas job per areas.json shards item).
 #
 # CI by area (Company OS tools/ci): the checks compare this commit with the newest earlier v* tag whose
 # message carries "checks: areas-v2" (written only by the tag job below, after the checks passed). Without
@@ -52,11 +56,14 @@ jobs:
   # Inputs reach the scripts only through env (VERSION, SUMMARY), never interpolated.
   guard:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       contents: read
     outputs:
       sha: ${{ steps.check.outputs.sha }}
       requires: ${{ steps.check.outputs.requires }}
+      mode: ${{ steps.mode.outputs.mode }}
+      areas: ${{ steps.plan.outputs.areas }}
     steps:
       - name: Run from main, with a well-formed version
         run: |
@@ -100,14 +107,29 @@ jobs:
           echo "requires=$requires" >> "$GITHUB_OUTPUT"
           echo "Last release: ${last:-none} · new: $tag at $GITHUB_SHA · requires Company OS $requires"
 
+      # One plan for the whole run: the checks job and every areas job read it from this job's outputs, so they
+      # cannot disagree. The planner needs no install (node built-ins and git only).
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Plan (areas changed since the last verified release)
+        id: plan
+        run: node scripts/ci/affected-areas.mjs --release --head "$GITHUB_SHA"
+      - name: A release always runs at least the fast checks
+        id: mode
+        env:
+          PLAN_MODE: ${{ steps.plan.outputs.mode }}
+        run: |
+          case "$PLAN_MODE" in none) mode=fast ;; fast|areas|all) mode="$PLAN_MODE" ;; *) mode=all ;; esac
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "Release checks: $mode"
+
   checks:
     needs: guard
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 8
     permissions:
       contents: read
-    env:
-      SHA: ${{ needs.guard.outputs.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -118,17 +140,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - name: Plan (areas changed since the last verified release)
-        id: plan
-        run: node scripts/ci/affected-areas.mjs --release --head "$SHA"
-      - name: A release always runs at least the fast checks
-        id: mode
-        env:
-          PLAN_MODE: ${{ steps.plan.outputs.mode }}
-        run: |
-          case "$PLAN_MODE" in none) mode=fast ;; fast|areas|all) mode="$PLAN_MODE" ;; *) mode=all ;; esac
-          echo "mode=$mode" >> "$GITHUB_OUTPUT"
-          echo "Release checks: $mode"
       - run: npm ci
       - run: npm ci --prefix server
       - name: Company OS requirement
@@ -184,22 +195,73 @@ jobs:
           node scripts/test-release-check-reuse.mjs
       - name: Bundle (server + built frontend, secret scan)
         run: node server/make-bundle.mjs "$RUNNER_TEMP/web"
-      # The Auth checks areas, as on a pull request: the browser checks read the production build from QA_PROD_DIST
-      # (with its private docs pack beside it). No area check reads the review build in dist/ any more (2026-12-01).
+      # The review build still compiles here when an area changed (pages.yml deploys it; its build script also runs the
+      # spacing lint). No check reads it. The browser checks run in the areas jobs below.
       - name: Review build (compiles; no area check reads it)
-        if: steps.mode.outputs.mode == 'areas' || steps.mode.outputs.mode == 'all'
-        run: cp -R dist "$RUNNER_TEMP/prod" && cp -R dist-private "$RUNNER_TEMP/prod-private" && npm run build
-      - name: Area checks (scripts/ci/areas.json)
-        if: steps.mode.outputs.mode == 'areas' || steps.mode.outputs.mode == 'all'
+        if: needs.guard.outputs.mode == 'areas' || needs.guard.outputs.mode == 'all'
+        run: npm run build
+
+  # The browser checks, as in Auth checks: one job per areas.json shards item (run-areas.mjs --shard), beside the checks
+  # job. Each job takes the guard job's plan, asks run-areas.mjs --plan for its share and
+  # stops before installing when the share is empty. The browser checks read the production build from QA_PROD_DIST,
+  # with its private docs pack beside it. The tag job needs every one of these jobs.
+  areas:
+    name: areas (${{ matrix.shard }})
+    needs: guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.guard.outputs.sha }}
+          fetch-depth: '0'
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        # No npm cache here: setup-node's cleanup fails a job whose cache folder does not exist, and a job with an
+        # empty share installs nothing.
+        with:
+          node-version: 24
+      - name: This job's share of the area scripts
+        id: share
         env:
-          MODE: ${{ steps.mode.outputs.mode }}
-          AREAS: ${{ steps.plan.outputs.areas }}
+          MODE: ${{ needs.guard.outputs.mode }}
+          AREAS: ${{ needs.guard.outputs.areas }}
+          SHARD: ${{ matrix.shard }}
+        run: node scripts/ci/run-areas.mjs --mode "$MODE" --areas "$AREAS" --shard "$SHARD" --plan
+      - if: steps.share.outputs.count != '0'
+        run: npm ci
+      - name: The Hoy server's own dependencies (the signed-out website check runs the real server)
+        if: steps.share.outputs.count != '0'
+        run: npm ci --prefix server
+      - name: Production build, stamped with the release tag
+        if: steps.share.outputs.count != '0'
+        env:
+          RELEASE_TAG: v${{ inputs.version }}
+        run: npm run build:production && cp -R dist "$RUNNER_TEMP/prod" && cp -R dist-private "$RUNNER_TEMP/prod-private"
+      # This job's own build gets the strict bundle check the checks job gives its build (no demo data, review tools,
+      # docs or screenshots), so the browser checks run on a build that passed it.
+      - name: Production bundle checks, on this job's build
+        if: steps.share.outputs.count != '0'
+        run: QA_PROD_ONLY=1 QA_PROD_DIST=dist QA_STRICT_DEMO_DATA=1 node scripts/test-auth-builds.mjs
+      - name: Area checks (scripts/ci/areas.json, this job's share)
+        if: steps.share.outputs.count != '0'
+        env:
+          MODE: ${{ needs.guard.outputs.mode }}
+          AREAS: ${{ needs.guard.outputs.areas }}
+          SHARD: ${{ matrix.shard }}
           QA_PROD_DIST: ${{ runner.temp }}/prod
-        run: node scripts/ci/run-areas.mjs --mode "$MODE" --areas "$AREAS"
+        run: node scripts/ci/run-areas.mjs --mode "$MODE" --areas "$AREAS" --shard "$SHARD"
 
   tag:
-    needs: [guard, checks]
+    needs: [guard, checks, areas]
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       contents: write
     env:
@@ -210,8 +272,9 @@ jobs:
         with:
           ref: ${{ needs.guard.outputs.sha }}
           persist-credentials: false
-      # The marker line "checks: areas-v2" tells the next release's plan that this commit passed its checks (Company
-      # OS tools/ci): this job runs only after the checks job succeeded. The token is used for the push only.
+      # The marker line "checks: areas-v2" tells the next release's plan that this commit passed its checks (Company OS
+      # tools/ci): this job runs only after the checks job and every areas job succeeded. The token is used for the push
+      # only.
       - name: Create and push the annotated tag
         env:
           GH_TOKEN: ${{ github.token }}

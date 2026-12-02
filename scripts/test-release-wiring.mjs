@@ -10,6 +10,7 @@
 // Run: node scripts/test-release-wiring.mjs
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { reporter } from './lib/launch-qa.mjs';
+import { matrixProblems } from './ci/run-areas.mjs';
 
 const { check, done } = reporter('release wiring');
 const semver = (v) => v.split('.').map(Number);
@@ -129,9 +130,52 @@ check('release: no package.json version guard (the tag is the version)', !/packa
 check('release: still refuses a version not higher than the last release', /is not higher than the last release/.test(rel) && /already exists/.test(rel));
 check('release: the plan runs affected-areas in release mode (base: the last verified release)', /node scripts\/ci\/affected-areas\.mjs --release/.test(rel));
 check('release: a release always runs at least the fast checks (mode none counts as fast)', /none\) mode=fast/.test(rel));
-check('release: the area scripts run in one go (no --shard: Cut release keeps one job)', /node scripts\/ci\/run-areas\.mjs/.test(rel) && !/--shard/.test(rel));
-check('release: the area scripts run in the checks job', /\n  checks:\n[\s\S]*node scripts\/ci\/run-areas\.mjs --mode "\$MODE" --areas "\$AREAS"[\s\S]*\n  tag:\n/.test(rel));
-check('release: the tag message carries the marker line, written only by the tag job after the checks', /\n  tag:\n\s+needs: \[guard, checks\]/.test(rel) && /\n  tag:\n[\s\S]*printf '\\nchecks: areas-v2\\n'/.test(rel));
+// Cut release runs the browser checks as Auth checks does: one areas job per areas.json shards item, beside the checks
+// job, and the tag job waits for every one of them (owner 2026-12-02: Cut release in about 7 minutes, not 24).
+const relJob = (name) => /\n  [a-z-]+:\n/.test(rel) ? (rel.split(/\n(?=  [a-z-]+:\n)/).find((j) => j.startsWith(`  ${name}:\n`)) ?? '').replace(/(\n *#[^\n]*|\n)+$/, '\n') : '';
+const [relChecksJob, relAreas, relTag] = ['checks', 'areas', 'tag'].map(relJob);
+const relAreaSteps = relAreas.split('\n      - ');
+const relShardJobs = areas.shards?.jobs ?? [];
+const relMatrix = /\n\s+shard: \[([0-9, ]*)\]/.exec(relAreas)?.[1]?.split(',').map((x) => Number(x.trim()));
+const relMp = matrixProblems(areas, relMatrix ?? null);
+check('release: an areas job whose matrix runs every shards job exactly once (matrixProblems)', relAreas !== '' && relShardJobs.length > 0 && relMp.length === 0 && JSON.stringify(relMatrix) === JSON.stringify(relShardJobs.map((_, i) => i + 1)), `${JSON.stringify(relMatrix)}; ${relMp.join('; ')}`);
+check('release: the areas matrix has no include: or exclude:, and fail-fast: false', relAreas !== '' && !/\n\s+(include|exclude):/.test(relAreas) && /\n\s+fail-fast: false\n/.test(relAreas));
+check('release: the areas jobs are named areas (<job number>) and need the guard', /\n    name: areas \(\$\{\{ matrix\.shard \}\}\)\n/.test(relAreas) && /\n    needs: guard\n/.test(relAreas));
+const relShare = relAreaSteps.find((x) => /run: node scripts\/ci\/run-areas\.mjs --mode "\$MODE" --areas "\$AREAS" --shard "\$SHARD" --plan$/m.test(x)) ?? '';
+const relShareId = /\n\s+id: ([a-z]+)\n/.exec(relShare)?.[1];
+const relRun = relAreaSteps.find((x) => /run: node scripts\/ci\/run-areas\.mjs --mode "\$MODE" --areas "\$AREAS" --shard "\$SHARD"$/m.test(x)) ?? '';
+const relEnv = (x) => /MODE: \$\{\{ needs\.guard\.outputs\.mode \}\}/.test(x) && /AREAS: \$\{\{ needs\.guard\.outputs\.areas \}\}/.test(x) && /SHARD: \$\{\{ matrix\.shard \}\}/.test(x);
+check('release: each areas job asks run-areas --plan for its share, then runs it with --shard; mode, areas and shard through env', relShare !== '' && relRun !== '' && relEnv(relShare) && relEnv(relRun), `${relShare}\n${relRun}`);
+check('release: the area checks get the production build as QA_PROD_DIST', /QA_PROD_DIST: \$\{\{ runner\.temp \}\}\/prod$/m.test(relRun));
+const relFirstInstall = relAreaSteps.findIndex((x) => /run: npm ci$/m.test(x));
+check('release: an areas job with an empty share skips install, build and run', !!relShareId && relFirstInstall > 0 && relAreaSteps.slice(relFirstInstall).filter((x) => /run: /.test(x)).length >= 4 && relAreaSteps.slice(relFirstInstall).filter((x) => /run: /.test(x)).every((x) => new RegExp(`(^|\\n) *if: steps\\.${relShareId}\\.outputs\\.count != '0'(\\n|$)`).test(x)));
+check('release: the areas jobs build production stamped with the release tag, and no review build', /RELEASE_TAG: v\$\{\{ inputs\.version \}\}\n\s+run: npm run build:production && cp -R dist "\$RUNNER_TEMP\/prod" && cp -R dist-private "\$RUNNER_TEMP\/prod-private"$/m.test(relAreas) && !/npm run build( |$)/m.test(relAreas));
+check('release: the checks job no longer runs the area scripts (the areas jobs do)', relChecksJob !== '' && !relChecksJob.includes('run-areas.mjs') && relAreas.includes('run-areas.mjs'));
+// One plan for the whole run: the guard job plans, and the checks job and every areas job read its outputs. Jobs that
+// planned for themselves could disagree if a marked tag appeared while the run was going.
+const relGuard = relJob('guard');
+check('release: the guard job plans once (affected-areas --release on this commit, then "at least fast") and hands out mode and areas', /node scripts\/ci\/affected-areas\.mjs --release --head "\$GITHUB_SHA"/.test(relGuard) && /none\) mode=fast ;; fast\|areas\|all\) mode="\$PLAN_MODE" ;; \*\) mode=all ;;/.test(relGuard) && /\n      mode: \$\{\{ steps\.mode\.outputs\.mode \}\}\n/.test(relGuard) && /\n      areas: \$\{\{ steps\.plan\.outputs\.areas \}\}\n/.test(relGuard));
+const relGuardSteps = relGuard.split('\n      - ');
+const [gCheckout, gPlan, gMode] = [(x) => /uses: actions\/checkout@/.test(x) && /fetch-depth: '0'/.test(x), (x) => /\n\s+id: plan\n\s+run: node scripts\/ci\/affected-areas\.mjs --release/.test(x), (x) => /\n\s+id: mode\n\s+env:\n\s+PLAN_MODE: \$\{\{ steps\.plan\.outputs\.mode \}\}\n/.test(x)].map((f) => relGuardSteps.findIndex(f));
+check('release: in the guard job the full-history checkout comes first, then the step with id plan, then the step with id mode that reads it', gCheckout > 0 && gPlan > gCheckout && gMode > gPlan, `${gCheckout} ${gPlan} ${gMode}`);
+check('release: no other job plans for itself (affected-areas runs in the guard job only)', relGuard !== '' && (rel.match(/affected-areas\.mjs/g) ?? []).length === (relGuard.match(/affected-areas\.mjs/g) ?? []).length && !/steps\.(plan|mode)\./.test(relChecksJob + relAreas));
+check('release: the checks job reads the guard\'s mode', /needs\.guard\.outputs\.mode == 'areas' \|\| needs\.guard\.outputs\.mode == 'all'/.test(relChecksJob));
+check('release: the tag job needs the guard, the checks and every areas job, with no if: of its own', /\n    needs: \[guard, checks, areas\]\n/.test(relTag) && !/\n    if:/.test(relTag) && !/always\(\)|failure\(\)|cancelled\(\)|continue-on-error/.test(rel));
+for (const [n, j] of [['checks', relChecksJob], ['areas', relAreas]]) {
+  const minutes = Number(/\n    timeout-minutes: (\d+)\n/.exec(j)?.[1] ?? NaN);
+  check(`release: the ${n} job has timeout-minutes of 8 or less`, Number.isInteger(minutes) && minutes <= 8, String(minutes));
+}
+check('release: the areas jobs check out the guarded commit with full history and may only read', /ref: \$\{\{ needs\.guard\.outputs\.sha \}\}\n\s+fetch-depth: '0'\n\s+persist-credentials: false/.test(relAreas) && /\n    permissions:\n      contents: read\n    (?!  )/.test(relAreas) && !/\bSHA: /.test(relChecksJob + relAreas));
+check('release: every job has timeout-minutes of 8 or less (guard and tag too)', ['guard', 'checks', 'areas', 'tag'].every((n) => { const m = Number(/\n    timeout-minutes: (\d+)\n/.exec(relJob(n))?.[1] ?? NaN); return Number.isInteger(m) && m <= 8; }));
+// setup-node's cache step fails a job whose npm cache folder does not exist; an areas job with an empty share installs nothing.
+check('release: the areas jobs do not use the setup-node npm cache (a job that installs nothing would fail in its cleanup)', relAreas !== '' && !/\n\s+cache: /.test(relAreas));
+const relBuildAt = relAreaSteps.findIndex((x) => /run: npm run build:production/.test(x));
+const relBundleAt = relAreaSteps.findIndex((x) => /run: QA_PROD_ONLY=1 QA_PROD_DIST=dist QA_STRICT_DEMO_DATA=1 node scripts\/test-auth-builds\.mjs$/m.test(x));
+check('release: each areas job runs the strict production bundle check on its own build, before its browser checks', relBuildAt > 0 && relBundleAt > relBuildAt && relBundleAt < relAreaSteps.indexOf(relRun));
+check('release: the checks job no longer copies its build for area checks that run elsewhere', relChecksJob !== '' && !/RUNNER_TEMP\/prod/.test(relChecksJob));
+const relNode = (t) => [...t.matchAll(/node-version: (\d+)/g)].map((m) => m[1]);
+check('release: the areas jobs run on the same Node as the checks job', relNode(relAreas).length > 0 && JSON.stringify(relNode(relAreas)) === JSON.stringify(relNode(relChecksJob)), `${relNode(relAreas)} vs ${relNode(relChecksJob)}`);
+check('release: the tag message carries the marker line, written only by the tag job after the checks', /\n  tag:\n\s+needs: \[guard, checks, areas\]\n/.test(rel) && /\n  tag:\n[\s\S]*printf '\\nchecks: areas-v2\\n'/.test(rel));
 // Finding 1: actions/checkout rewrites an annotated tag as lightweight; the guard must re-fetch it (forced) before it reads the type.
 const prodGuard = flows['deploy-prod.yml'];
 const refetch = prodGuard.search(/git (?:-c [^\n]*)?fetch [^\n]*--force[^\n]*"refs\/tags\/\$TAG:refs\/tags\/\$TAG"/);

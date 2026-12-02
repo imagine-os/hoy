@@ -49,7 +49,7 @@ name: Auth checks
 # step log. Then re-measure and move scripts between jobs in shards.
 # A push to main runs the fast job only (mode fast; the areas jobs do not run on push). A draft pull request runs no
 # job; marking it ready runs them. Cut release runs the fast
-# checks plus every area changed since the last verified release, in one job, on the exact commit it tags.
+# checks plus every area changed since the last verified release, on the exact commit it tags (its own areas jobs).
 # Auth checks does not build or check the review build (the npm build script without :production, owner 2026-12-01):
 # pages.yml builds and deploys it on push to main, and Auth checks no longer checks that it compiles. The spacing and
 # manual lints that ran inside that build run as steps of the fast job.
@@ -285,9 +285,12 @@ jobs:
           fetch-depth: '0'
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        # No npm cache here: setup-node's cleanup fails a job whose cache folder does not exist, and a job with an
+        # empty share installs nothing. This setup-node would turn the cache on by itself if package.json named npm as
+        # its package manager, hence the explicit false.
         with:
           node-version: 22
-          cache: npm
+          package-manager-cache: false
       # The same plan as the fast job. By hand (Run workflow) there is no base: the plan says all.
       - name: Plan (which areas this change touches)
         id: plan
