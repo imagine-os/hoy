@@ -286,9 +286,11 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         # No npm cache here: setup-node's cleanup fails a job whose cache folder does not exist, and a job with an
-        # empty share installs nothing.
+        # empty share installs nothing. This setup-node would turn the cache on by itself if package.json named npm as
+        # its package manager, hence the explicit false.
         with:
           node-version: 22
+          package-manager-cache: false
       # The same plan as the fast job. By hand (Run workflow) there is no base: the plan says all.
       - name: Plan (which areas this change touches)
         id: plan

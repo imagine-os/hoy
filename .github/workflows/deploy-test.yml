@@ -63,7 +63,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      # E9: reuse only a successful Cut release run on this exact commit (its guard, checks and tag jobs all passed).
+      # E9: reuse only a successful Cut release run on this exact commit (every job of it passed, the areas jobs included).
       # Any doubt runs the checks below. The build, the bundle checks and the secret scans always run.
       - name: Check exact-commit release evidence
         id: release-checks

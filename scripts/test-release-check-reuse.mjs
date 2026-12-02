@@ -60,7 +60,26 @@ check('areas: refuses any other job that did not succeed', !(await reuse([{ work
 for (const areaJobs of [-1, 1.5, '5', NaN, 101]) {
   check(`areas: refuses a malformed expected count ${String(areaJobs)}`, !(await reuse([{ workflow_runs: [run] }, run, withLegs(legs(5)), run], { areaJobs })));
 }
-check('areas: the script reads the expected count from scripts/ci/areas.json shards', /areas\.json/.test(readFileSync('scripts/release-check-reuse.mjs', 'utf8')) && /shards/.test(readFileSync('scripts/release-check-reuse.mjs', 'utf8')));
+// The command-line part, end to end with a stubbed fetch: the expected count really comes from scripts/ci/areas.json
+// shards (a wrong path or a wrong property would refuse every release, silently).
+{
+  const { spawnSync } = await import('node:child_process');
+  const { mkdtempSync, readFileSync: rf } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const shardCount = JSON.parse(readFileSync('scripts/ci/areas.json', 'utf8')).shards?.jobs?.length ?? 0;
+  const cli = (legCount) => {
+    const dir = mkdtempSync(join(tmpdir(), 'reuse-'));
+    const runJson = JSON.stringify(run);
+    const jobsJson = JSON.stringify(withLegs(legs(legCount)));
+    const stub = `globalThis.fetch = async (u) => { const p = String(u); const body = p.includes('/workflows/release.yml/runs') ? { workflow_runs: [${runJson}] } : p.includes('/jobs') ? ${jobsJson} : ${runJson}; return { ok: true, json: async () => body }; };`;
+    spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(stub)}`, 'scripts/release-check-reuse.mjs'], { encoding: 'utf8', cwd: process.cwd(), env: { PATH: process.env.PATH, GITHUB_REPOSITORY: repository, CHECKED_SHA: sha, GITHUB_REF: 'refs/tags/v1.7.0', GITHUB_TOKEN: 'x', GITHUB_OUTPUT: join(dir, 'out'), GITHUB_STEP_SUMMARY: join(dir, 'sum') } });
+    try { return rf(join(dir, 'out'), 'utf8').trim(); } catch { return 'no output'; }
+  };
+  check('areas: the script, run as the deploys run it, reuses a release with one areas job per shards item', shardCount > 0 && cli(shardCount) === 'reuse=true', `${shardCount}: ${cli(shardCount)}`);
+  check('areas: the script, run as the deploys run it, refuses a release one areas job short', cli(shardCount - 1) === 'reuse=false', cli(shardCount - 1));
+  check('areas: the script, run as the deploys run it, refuses a release with no areas job', cli(0) === 'reuse=false', cli(0));
+}
 check('refuses a partial run (no tag job)', !(await reuse([{ workflow_runs: [run] }, run, { total_count: 2, jobs: jobs.jobs.slice(0, 2) }, run])));
 for (const [label, response] of [['missing', undefined], ['empty', {}], ['no jobs', { total_count: 3, jobs: [] }], ['over 100', { ...jobs, total_count: 101 }], ['a duplicate job', { ...jobs, total_count: 4, jobs: [...jobs.jobs, jobs.jobs[1]] }]]) {
   check(`refuses incomplete or ambiguous jobs (${label})`, !(await reuse([{ workflow_runs: [run] }, run, response])));

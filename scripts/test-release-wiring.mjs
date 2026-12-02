@@ -155,6 +155,9 @@ check('release: the checks job no longer runs the area scripts (the areas jobs d
 // planned for themselves could disagree if a marked tag appeared while the run was going.
 const relGuard = relJob('guard');
 check('release: the guard job plans once (affected-areas --release on this commit, then "at least fast") and hands out mode and areas', /node scripts\/ci\/affected-areas\.mjs --release --head "\$GITHUB_SHA"/.test(relGuard) && /none\) mode=fast ;; fast\|areas\|all\) mode="\$PLAN_MODE" ;; \*\) mode=all ;;/.test(relGuard) && /\n      mode: \$\{\{ steps\.mode\.outputs\.mode \}\}\n/.test(relGuard) && /\n      areas: \$\{\{ steps\.plan\.outputs\.areas \}\}\n/.test(relGuard));
+const relGuardSteps = relGuard.split('\n      - ');
+const [gCheckout, gPlan, gMode] = [(x) => /uses: actions\/checkout@/.test(x) && /fetch-depth: '0'/.test(x), (x) => /\n\s+id: plan\n\s+run: node scripts\/ci\/affected-areas\.mjs --release/.test(x), (x) => /\n\s+id: mode\n\s+env:\n\s+PLAN_MODE: \$\{\{ steps\.plan\.outputs\.mode \}\}\n/.test(x)].map((f) => relGuardSteps.findIndex(f));
+check('release: in the guard job the full-history checkout comes first, then the step with id plan, then the step with id mode that reads it', gCheckout > 0 && gPlan > gCheckout && gMode > gPlan, `${gCheckout} ${gPlan} ${gMode}`);
 check('release: no other job plans for itself (affected-areas runs in the guard job only)', relGuard !== '' && (rel.match(/affected-areas\.mjs/g) ?? []).length === (relGuard.match(/affected-areas\.mjs/g) ?? []).length && !/steps\.(plan|mode)\./.test(relChecksJob + relAreas));
 check('release: the checks job reads the guard\'s mode', /needs\.guard\.outputs\.mode == 'areas' \|\| needs\.guard\.outputs\.mode == 'all'/.test(relChecksJob));
 check('release: the tag job needs the guard, the checks and every areas job, with no if: of its own', /\n    needs: \[guard, checks, areas\]\n/.test(relTag) && !/\n    if:/.test(relTag) && !/always\(\)|failure\(\)|cancelled\(\)|continue-on-error/.test(rel));
@@ -162,7 +165,7 @@ for (const [n, j] of [['checks', relChecksJob], ['areas', relAreas]]) {
   const minutes = Number(/\n    timeout-minutes: (\d+)\n/.exec(j)?.[1] ?? NaN);
   check(`release: the ${n} job has timeout-minutes of 8 or less`, Number.isInteger(minutes) && minutes <= 8, String(minutes));
 }
-check('release: the areas jobs check out the guarded commit with full history and may only read', /ref: \$\{\{ needs\.guard\.outputs\.sha \}\}\n\s+fetch-depth: '0'\n\s+persist-credentials: false/.test(relAreas) && /\n    permissions:\n      contents: read\n    (?!  )/.test(relAreas) && /\n    env:\n      SHA: \$\{\{ needs\.guard\.outputs\.sha \}\}\n/.test(relAreas));
+check('release: the areas jobs check out the guarded commit with full history and may only read', /ref: \$\{\{ needs\.guard\.outputs\.sha \}\}\n\s+fetch-depth: '0'\n\s+persist-credentials: false/.test(relAreas) && /\n    permissions:\n      contents: read\n    (?!  )/.test(relAreas) && !/\bSHA: /.test(relChecksJob + relAreas));
 check('release: every job has timeout-minutes of 8 or less (guard and tag too)', ['guard', 'checks', 'areas', 'tag'].every((n) => { const m = Number(/\n    timeout-minutes: (\d+)\n/.exec(relJob(n))?.[1] ?? NaN); return Number.isInteger(m) && m <= 8; }));
 // setup-node's cache step fails a job whose npm cache folder does not exist; an areas job with an empty share installs nothing.
 check('release: the areas jobs do not use the setup-node npm cache (a job that installs nothing would fail in its cleanup)', relAreas !== '' && !/\n\s+cache: /.test(relAreas));
