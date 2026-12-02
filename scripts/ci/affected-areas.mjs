@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// affected-areas v2
+// affected-areas v3
 // Source: Company OS tools/ci/affected-areas.mjs. Website repos copy this file verbatim to
 // scripts/ci/affected-areas.mjs; change it in Company OS and copy it again, never edit a copy.
 // Docs: Company OS tools/ci/README.md.
@@ -12,6 +12,8 @@
 //   all    a shared or unknown path, an unsafe path, no verified baseline, or the diff failed
 // v2: a file in graph.sources is classified by its importers (the reverse import closure over the base and
 // head trees): the areas whose graph.entries it reaches, or all when it reaches a graph.roots file or no entry.
+// v3: areas.json may split the area scripts into parallel jobs (shards, read by run-areas.mjs --shard); the
+// classification and the release marker are unchanged, and a v2 config reads the same.
 //
 // Usage:
 //   node affected-areas.mjs --base <ref> [--head <ref>] [--config scripts/ci/areas.json]
@@ -29,8 +31,9 @@ import { builtinModules } from "node:module";
 import { posix, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const VERSION = "affected-areas v2";
+export const VERSION = "affected-areas v3";
 export const DEFAULT_CONFIG = "scripts/ci/areas.json";
+// The release marker names the meaning of the map, not the script version: it stays areas-v2 while that meaning does.
 export const DEFAULT_MARKER = "checks: areas-v2";
 export const DEFAULT_TAG_MATCH = "v*";
 
@@ -40,7 +43,10 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // Variables an area script's env may not set: they change how node, the loader, the shell or the runner behave.
 const ENV_DENIED = /^(?:NODE_OPTIONS|NODE_PATH|NODE_EXTRA_CA_CERTS|LD_[A-Z_]*|DYLD_[A-Z_]*|BASH_ENV|ENV|PATH|HOME|SHELL|IFS|GITHUB_[A-Z_]*|RUNNER_[A-Z_]*|ACTIONS_[A-Z_]*)$/;
 const REF = /^[A-Za-z0-9_][A-Za-z0-9_./@^~{}+-]*$/;
-const TOP_KEYS = ["version", "runner", "shared", "fast", "ignore", "areas", "graph"];
+const TOP_KEYS = ["version", "runner", "shared", "fast", "ignore", "areas", "graph", "shards"];
+const SHARD_KEYS = ["budgetSeconds", "jobs"];
+export const MAX_SHARD_JOBS = 32;
+export const MAX_BUDGET_SECONDS = 3600;
 const GRAPH_KEYS = ["aliases", "sources", "roots", "entries", "seams", "dynamic"];
 const SEAM_KEYS = ["from", "to"];
 const AREA_KEYS = ["paths", "scripts"];
@@ -206,10 +212,76 @@ export function configProblems(config) {
     }
   }
   if (config.graph !== undefined) graphConfigProblems(config, problems);
+  if (config.shards !== undefined) shardConfigProblems(config, problems);
   return problems;
 }
 
 const isObject = (x) => typeof x === "object" && x !== null && !Array.isArray(x);
+
+/** A JSON-quoted name that stays on one line (JSON.stringify leaves U+0085, U+2028 and U+2029 raw). */
+const quote = (x) => JSON.stringify(String(x)).replace(/[\x85\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+const isSeconds = (v) => typeof v === "number" && Number.isFinite(v) && v > 0;
+
+/**
+ * shards: {budgetSeconds, jobs: [{script: seconds}]}. Every area script is in exactly one job, every job script is an
+ * area script, and no job's recorded seconds add up to more than budgetSeconds.
+ */
+export const MAX_SHARD_PROBLEMS = 50;
+
+function shardConfigProblems(config, all) {
+  const problems = [];
+  shardProblemList(config, problems);
+  all.push(...problems.slice(0, MAX_SHARD_PROBLEMS));
+  if (problems.length > MAX_SHARD_PROBLEMS) all.push(`shards: and ${problems.length - MAX_SHARD_PROBLEMS} more problems`);
+  return all;
+}
+
+function shardProblemList(config, problems) {
+  const sh = config.shards;
+  if (!isObject(sh)) return problems.push("shards: must be an object with budgetSeconds and jobs");
+  for (const key of Object.keys(sh)) if (!SHARD_KEYS.includes(key)) problems.push(`shards: unknown key ${quote(key)}`);
+  const budget = sh.budgetSeconds;
+  const budgetOk = Number.isInteger(budget) && budget >= 1 && budget <= MAX_BUDGET_SECONDS;
+  if (!budgetOk) problems.push(`shards.budgetSeconds: must be a whole number of seconds from 1 to ${MAX_BUDGET_SECONDS}`);
+  const jobs = sh.jobs;
+  if (!Array.isArray(jobs) || jobs.length === 0 || jobs.length > MAX_SHARD_JOBS) {
+    return problems.push(`shards.jobs: must be a non-empty array of at most ${MAX_SHARD_JOBS} jobs`);
+  }
+  const listed = new Set();
+  if (isObject(config.areas)) {
+    for (const area of Object.values(config.areas)) {
+      if (!Array.isArray(area?.scripts)) continue;
+      for (const entry of area.scripts) {
+        const { name } = normalizeScript(entry);
+        if (typeof name === "string") listed.add(name);
+      }
+    }
+  }
+  const jobOf = new Map();
+  for (let i = 0; i < jobs.length; i++) {
+    const job = jobs[i];
+    const at = `shards job ${i + 1}`;
+    if (!isObject(job) || Object.keys(job).length === 0) {
+      problems.push(`${at}: must be an object mapping script names to seconds`);
+      continue;
+    }
+    let sum = 0;
+    for (const [script, secs] of Object.entries(job)) {
+      if (!isSeconds(secs)) problems.push(`${at}: ${quote(script)}: seconds must be a finite number greater than 0`);
+      else sum += secs;
+      if (!listed.has(script)) {
+        problems.push(`${at}: ${quote(script)} is in no area`);
+        continue;
+      }
+      if (jobOf.has(script)) problems.push(`shards: ${quote(script)} is in jobs ${jobOf.get(script)} and ${i + 1}`);
+      else jobOf.set(script, i + 1);
+    }
+    if (budgetOk && sum > budget) problems.push(`${at}: ${Math.ceil(sum * 1000) / 1000} seconds is over budgetSeconds ${budget}`);
+  }
+  for (const script of listed) if (!jobOf.has(script)) problems.push(`shards: ${quote(script)} is in no job`);
+  return problems;
+}
 
 function graphConfigProblems(config, problems) {
   const g = config.graph;

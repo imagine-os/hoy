@@ -45,7 +45,8 @@
     "src/**/*.d.ts",
     "scripts/*-harness.{tsx,html}",
     "scripts/move-private-settings.ts",
-    "scripts/test-{holidays,hours,subscriptions,subscription-calendar,contact-map,clean-hub,reschedule-cutoff,template-tests}.mjs"
+    "scripts/test-{holidays,hours,subscriptions,subscription-calendar,contact-map,clean-hub,reschedule-cutoff,template-tests}.mjs",
+    ".github/workflows/*.yml"
   ],
   "ignore": [
     "AGENTS.md",
@@ -76,7 +77,10 @@
     "scripts/test-voucher-gifts.mjs",
     "scripts/trial-eligibility-harness.tsx",
     "scripts/vouchers-cos-harness.tsx",
-    "scripts/fixtures/class-description-harness.tsx"
+    "scripts/fixtures/class-description-harness.tsx",
+    "scripts/test-email-duplicate-alert.mjs",
+    "scripts/test-schedule-export-context.mjs",
+    "scripts/test-schedule-export.mjs"
   ],
   "areas": {
     "auth": {
@@ -210,5 +214,37 @@
         "src/components/molecule/ShareLink/copyLink.ts"
       ]
     }
+  },
+  "shards": {
+    "budgetSeconds": 300,
+    "jobs": [
+      {
+        "scripts/test-auth-production-ui.mjs": 275,
+        "scripts/test-test-gate-ui.mjs": 5
+      },
+      {
+        "scripts/test-jas-1nov-customer-ui.mjs": 240
+      },
+      {
+        "scripts/test-view-as-ui.mjs": 163,
+        "scripts/test-launch-roles-ui.mjs": 80
+      },
+      {
+        "scripts/test-void-payment-ui.mjs": 89,
+        "scripts/test-golive-images-ui.mjs": 70,
+        "scripts/test-r1-ui.mjs": 50,
+        "scripts/test-seo-ui.mjs": 19,
+        "scripts/test-group-pass.mjs": 1
+      },
+      {
+        "scripts/test-golive-h3-ui.mjs": 86,
+        "scripts/test-jas-1nov-admin-ui.mjs": 60,
+        "scripts/test-route-connectivity.mjs": 33,
+        "scripts/test-launch-website-content.mjs": 27,
+        "scripts/test-admin-activity-ui.mjs": 19,
+        "scripts/test-launch-website-ui.mjs": 12,
+        "scripts/test-website-signed-out-live.mjs": 12
+      }
+    ]
   }
 }

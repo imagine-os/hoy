@@ -2,25 +2,23 @@
 // (VITE_HOY_BUILD=production): each role signs in through a fake Clerk, Company OS `/me` (faked here, fictional people)
 // gives it its role key, and it must land on its home, see its own menu, and be refused another role's screens. A
 // visitor (public) gets the website and is sent to sign-in from private pages. The customer home shows the active
-// pack and the admin dashboard counts customers with an active pack (memberships → packs, R-05).
-// Then, when dist/ is the review build, the PL-05 checks on the review build (demo users, MockProvider): the launch
-// matrix for the four launch columns and the S-11 reception expense (Q-13), unchanged.
-// Client checks shape the screens; Company OS and the Hoy server enforce access.
-// Run: npm run build:production && cp -R dist /tmp/prod && npm run build && QA_PROD_DIST=/tmp/prod node scripts/test-launch-roles-ui.mjs
-//      (QA_PROD_DIST defaults to dist/ when that is a production build; the review half then says it skipped)
+// pack and the admin dashboard counts customers with an active pack (memberships → packs, R-05). Q-13: reception sees no
+// money total on its home, no member's lifetime value, no expense ledger or totals, and is refused Finance; the staff
+// home shows administration today's takings.
+// Client checks shape the screens; Company OS and the Hoy server enforce access. The review build (demo users,
+// MockProvider) is not tested here (owner 2026-12-01: CI tests the production build only).
+// Run: npm run build:production && node scripts/test-launch-roles-ui.mjs   (QA_PROD_DIST=<dir> to test another dir)
 import { createServer } from 'node:http';
-import { mkdir, readFile, stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
-import { serveDist, launchBrowser, newContext, reporter } from './lib/launch-qa.mjs';
+import { launchBrowser, reporter } from './lib/launch-qa.mjs';
 import { routeOf } from './lib/site-route.mjs';
 
 const { check, done } = reporter('11 roles');
 const isProd = (dir) => existsSync(join(dir, 'index.html')) && readdirSync(join(dir, 'assets')).filter((f) => f.endsWith('.js')).some((f) => readFileSync(join(dir, 'assets', f), 'utf8').includes('clerk-js'));
 const PROD = resolve(process.env.QA_PROD_DIST ?? 'dist');
 if (!isProd(PROD)) { console.error(`${PROD} is not a production build: run npm run build:production (or set QA_PROD_DIST)`); process.exit(1); }
-const REVIEW = resolve('dist');
-const reviewBuilt = existsSync(join(REVIEW, 'index.html')) && !isProd(REVIEW);
 
 const TENANT = 'hoy-test';
 const HOST = 'fake.clerk.accounts.dev';
@@ -35,7 +33,7 @@ const ROLES = {
   super_admin: { keys: ['super_admin'], superAdmin: true, home: '/admin', opens: ['/admin/settings', '/staff/checkin', '/teach', '/dev', '/admin/finance'], refused: [] },
   admin: { keys: ['administrator', 'super_admin'], superAdmin: true, home: '/admin', opens: ['/admin/settings', '/staff/checkin', '/teach'], refused: ['/dev', '/app'] },
   coordinator: { keys: ['booking_manager'], home: '/staff', opens: ['/staff/checkin', '/admin/crm', '/teach'], refused: ['/admin/finance', '/staff/expense', '/app', '/dev'] },
-  front_desk: { keys: ['front_desk'], home: '/staff', opens: ['/staff/checkin', '/staff/expense'], refused: ['/admin/settings', '/admin', '/teach', '/app'] },
+  front_desk: { keys: ['front_desk'], home: '/staff', opens: ['/staff/checkin', '/staff/expense'], refused: ['/admin/settings', '/admin', '/teach', '/app', '/admin/finance', '/admin/finance/expenses'] },
   finance: { keys: ['treasurer'], home: '/admin', opens: ['/admin/finance'], refused: ['/staff/checkin', '/staff/expense', '/app', '/dev'] },
   teacher: { keys: ['coach'], home: '/teach', opens: [], refused: ['/staff/checkin', '/admin', '/admin/finance', '/dev'] },
   maintenance: { keys: ['maintenance'], home: '/staff', opens: [], refused: ['/admin', '/staff/checkin', '/admin/finance', '/app'] },
@@ -156,7 +154,35 @@ try {
       check('C-01 the customer home shows the active pack: classes left and expiry (from credits, not memberships)', /8/.test(card) && /31/.test(card) && /dic/i.test(card), card);
       check('C-01 the home does not tell a pack holder they have no package', !/Aún no tienes paquete/.test(await page.locator('main').innerText()));
     }
+    // Q-13 on the production build (owner 2026-12-01: these were checked on the review build only). Today's takings and a
+    // member's lifetime value are income (`revenue.read`); reception sees neither, and its expense page has no ledger.
+    // The fake Company OS has no payments, so the takings tile would read "$ 0": any "$ <digit>" on the home counts as a
+    // money total (the admin check below shows the tile does render one). The fake answers every person query with the
+    // caller's own row, so the member page opened is the caller's own (per_front_desk, per_admin): the tile depends on
+    // the capability, not the person. A customer's page would need a new fixture.
+    if (role === 'front_desk') {
+      await go(page, '/staff'); await page.waitForTimeout(800);
+      const home = await page.locator('main').innerText();
+      // The screen is there first: reception (payments.read, no revenue.read) sees the payments waiting for review.
+      check('front_desk: Q-13 the staff home shows the payments waiting for review (Pagos por revisar)', /Pagos por revisar/i.test(home), home.slice(0, 300));
+      check('front_desk: Q-13 the staff home shows no money total', /Pagos por revisar/i.test(home) && !/\$\s?\d/.test(home), home.match(/\$\s?\d[\d.]*/)?.[0]);
+      const at = await go(page, '/admin/crm/per_front_desk'); await page.waitForTimeout(800);
+      const crm = await page.locator('main').innerText();
+      const ltv = crm.match(/Valor total \(LTV\)\s*\n\s*([^\n]+)/i)?.[1]?.trim() ?? '';
+      check('front_desk: Q-13 a member\'s page shows the lifetime value as —', at === '/admin/crm/per_front_desk' && ltv === '—', `${at} ${JSON.stringify(ltv)} ${JSON.stringify(crm.slice(0, 400))}`);
+      const exp = await go(page, '/staff/expense');
+      const form = await page.locator('[data-desk-expense-form]').waitFor({ timeout: 10000 }).then(() => true, () => false);
+      const expText = await page.locator('main').innerText();
+      check('front_desk: Q-13 S-11 the expense page (its form shown) has no table and no Total', exp === '/staff/expense' && form && (await page.locator('main table, main [role="table"]').count()) === 0 && !/Total/.test(expText), exp);
+    }
     if (role === 'admin') {
+      await go(page, '/staff'); await page.waitForTimeout(800);
+      check('admin: Q-13 administration sees today\'s takings on the staff home (a money total)', /\$\s?\d/.test(await page.locator('main').innerText()));
+      // The positive side of the lifetime-value tile: the same member page (the row the fake serves for this login).
+      const at = await go(page, '/admin/crm/per_admin'); await page.waitForTimeout(800);
+      const crm = await page.locator('main').innerText();
+      const ltv = crm.match(/Valor total \(LTV\)\s*\n\s*([^\n]+)/i)?.[1]?.trim() ?? '';
+      check('admin: Q-13 a member\'s page shows the lifetime value as a money value', at === '/admin/crm/per_admin' && /^\$\s?\d/.test(ltv), `${at} ${JSON.stringify(ltv)} ${JSON.stringify(crm.slice(0, 300))}`);
       await go(page, '/admin');
       await page.waitForTimeout(800);
       const tile = await page.locator('[data-members-tile]').first().innerText().catch(() => '');
@@ -179,112 +205,4 @@ try {
   server.close();
 }
 
-// ── review build: PL-05 (unchanged) ─────────────────────────────────────────────────────────────────────────────
-if (!reviewBuilt) console.log('note review build checks skipped: dist/ is not a review build (npm run build)');
-else await reviewChecks();
 done();
-
-async function reviewChecks() {
-const USERS = { customer: 'usr_c01', front_desk: 'usr_desk', admin: 'usr_admin', public: 'usr_public' };
-// route → roles that may open it (the rest must be refused).
-const MATRIX = {
-  '/app': ['customer'], '/app/schedule': ['customer'], '/app/plans': ['customer'], '/app/classes': ['customer'], '/app/history': ['customer'],
-  '/staff': ['front_desk', 'admin'], '/staff/checkin': ['front_desk', 'admin'], '/staff/register': ['front_desk', 'admin'], '/staff/expense': ['front_desk', 'admin'],
-  '/admin/crm': ['front_desk', 'admin'],
-  '/admin': ['admin'], '/admin/finance': ['admin'], '/admin/finance/expenses': ['admin'], '/admin/settings': ['admin'], '/admin/class-schedule': ['admin'],
-  // Role Matrix tab rows that differed from the route roles before the matrix was enforced:
-  '/manual': ['front_desk', 'admin'], '/docs': ['front_desk', 'admin'], '/admin/whatsapp': ['admin'], '/admin/emails': ['admin'],
-  '/admin/vouchers': ['admin'], '/admin/content': ['admin'], '/staff/transfers': ['front_desk', 'admin'], '/staff/inbox': ['front_desk', 'admin'], '/staff/rooms': ['front_desk', 'admin'],
-  '/site': ['customer', 'front_desk', 'admin', 'public'], '/site/plans': ['customer', 'front_desk', 'admin', 'public'],
-};
-
-const srv = await serveDist(5323);
-const browser = await launchBrowser();
-const errors = [];
-const route = (page) => routeOf(page.url(), { decode: false });
-async function open(role, path, opts = {}) {
-  const ctx = await newContext(browser, { userId: USERS[role], ...opts });
-  const page = await ctx.newPage();
-  page.on('pageerror', (e) => errors.push(`${role} ${path}: ${e.message}`));
-  await page.clock.install({ time: new Date('2026-10-28T15:00:00Z') });
-  await page.goto(`${srv.base}/#${path}`);
-  await page.waitForTimeout(1200);
-  return { ctx, page };
-}
-
-try {
-  // 1. route matrix
-  for (const role of Object.keys(USERS)) {
-    const ctx = await newContext(browser, { userId: USERS[role] });
-    const page = await ctx.newPage();
-    page.on('pageerror', (e) => errors.push(`${role}: ${e.message}`));
-    const wrong = [];
-    for (const [path, allowed] of Object.entries(MATRIX)) {
-      await page.goto(`${srv.base}/#${path}`); await page.waitForTimeout(500);
-      const refused = /^\/(no-access|auth\/sign-in)/.test(route(page));
-      if (allowed.includes(role) === refused) wrong.push(`${path} ${refused ? 'refused' : 'opened'}`);
-    }
-    check(`PL-05 ${role}: opens exactly its launch routes (${Object.keys(MATRIX).length} checked)`, wrong.length === 0, wrong.join(', '));
-    await ctx.close();
-  }
-
-  // 2. Q-13 income visibility
-  let { ctx, page } = await open('front_desk', '/staff');
-  await page.locator('.stat-tile, .stattile, [class*="stat"]').first().waitFor().catch(() => {});
-  const deskHome = await page.locator('main').innerText();
-  check('PL-05 Q-13 the reception home shows no money total', !/\$\s?\d{1,3}(\.\d{3})+/.test(deskHome), deskHome.match(/\$\s?\d{1,3}(\.\d{3})+/)?.[0]);
-  check('PL-05 Q-13 the reception home shows the payments waiting for review instead', /Pagos por revisar/i.test(deskHome));
-  await ctx.close();
-  ({ ctx, page } = await open('admin', '/staff'));
-  check('PL-05 administration still sees today\'s takings on the staff home', /\$\s?\d/.test(await page.locator('main').innerText()));
-  await ctx.close();
-  ({ ctx, page } = await open('front_desk', '/admin/crm/usr_c01'));
-  const crm = await page.locator('main').innerText();
-  const ltvCard = crm.match(/Valor total \(LTV\)\s*\n\s*([^\n]+)/i)?.[1] ?? '';
-  check('PL-05 Q-13 reception does not see a member\'s lifetime value', ltvCard.trim() === '—', ltvCard);
-  await ctx.close();
-
-  // 3. S-11 reception expense: record one, then the ledger stays closed
-  ({ ctx, page } = await open('front_desk', '/staff/expense'));
-  await page.locator('[data-desk-expense-form]').waitFor();
-  const form = page.locator('[data-desk-expense-form]');
-  await form.getByRole('button').last().click();
-  check('S-11 an empty form is refused with field errors', (await page.getByText('Escribe el concepto').count()) > 0);
-  await form.getByLabel(/Concepto/).fill('Papel higiénico (FICTICIO)');
-  await form.getByLabel(/Valor/).fill('18000');
-  await form.getByRole('button').last().click();
-  await page.getByText('Gasto registrado.').waitFor({ timeout: 10000 }).catch(() => {});
-  check('PL-05 Q-13 reception records an expense from S-11', (await page.getByText('Gasto registrado.').count()) === 1);
-  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('hoyos.db.v1')).db.expenses.filter((e) => e.concept === 'Papel higiénico (FICTICIO)'));
-  check('S-11 the expense is stored once, dated and paid today, by the desk user', stored.length === 1 && stored[0].amount === 18000 && stored[0].created_by === 'usr_desk' && stored[0].paid_on === '2026-10-28');
-  check('PL-05 Q-13 S-11 shows no ledger, list or totals', (await page.locator('main table, main [role="table"]').count()) === 0 && !/Total/.test(await page.locator('main').innerText()));
-  await form.getByLabel(/Concepto/).fill('Arriendo bodega (FICTICIO)');
-  await form.getByLabel(/Tipo/).selectOption('fixed');
-  await form.getByLabel(/Valor/).fill('250000');
-  await form.getByRole('button').last().click();
-  await page.waitForTimeout(800);
-  const fixed = await page.evaluate(() => JSON.parse(localStorage.getItem('hoyos.db.v1')).db.expenses.filter((e) => e.concept === 'Arriendo bodega (FICTICIO)'));
-  check('PL-05 Q-13 reception records a fixed expense too', fixed.length === 1 && fixed[0].kind === 'fixed');
-  await form.getByLabel(/Concepto/).fill('<script>alert(1)</script>');
-  await form.getByLabel(/Valor/).fill('900000000');
-  await form.getByRole('button').last().click();
-  check('PL-07 S-11 an out-of-range amount is refused', (await page.getByText(/entre 1 y 5\.000\.000/).count()) > 0);
-  check('PL-07 S-11 the concept field is length-bounded', (await form.getByLabel(/Concepto/).getAttribute('maxlength')) === '120');
-  await page.goto(`${srv.base}/#/admin/finance/expenses`); await page.waitForTimeout(800);
-  check('PL-05 Q-13 reception is refused the expense ledger', route(page).startsWith('/no-access'));
-  await ctx.close();
-
-  // 4. S-11 captures for the hub map and docs
-  await mkdir('docs/screenshots/S-11', { recursive: true });
-  for (const lang of ['es', 'en']) for (const width of [390, 1280]) {
-    ({ ctx, page } = await open('front_desk', '/staff/expense', { lang, width }));
-    await page.locator('[data-desk-expense-form]').waitFor();
-    await page.screenshot({ path: `docs/screenshots/S-11/${lang}-${width}.jpg`, quality: 72, type: 'jpeg', animations: 'disabled', fullPage: true });
-    await ctx.close();
-  }
-  check('S-11 captures saved (es/en × 390/1280)', true);
-} finally {
-  check('no page threw while testing PL-05', errors.length === 0, errors.slice(0, 5).join(' | '));
-  await browser.close(); await srv.close();
-}
-}
