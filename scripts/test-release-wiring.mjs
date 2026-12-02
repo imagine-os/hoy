@@ -130,10 +130,9 @@ check('release: no package.json version guard (the tag is the version)', !/packa
 check('release: still refuses a version not higher than the last release', /is not higher than the last release/.test(rel) && /already exists/.test(rel));
 check('release: the plan runs affected-areas in release mode (base: the last verified release)', /node scripts\/ci\/affected-areas\.mjs --release/.test(rel));
 check('release: a release always runs at least the fast checks (mode none counts as fast)', /none\) mode=fast/.test(rel));
-check('release: the area scripts run in one go (no --shard: Cut release keeps one job)', /node scripts\/ci\/run-areas\.mjs/.test(rel) && !/--shard/.test(rel));
 // Cut release runs the browser checks as Auth checks does: one areas job per areas.json shards item, beside the checks
 // job, and the tag job waits for every one of them (owner 2026-12-02: Cut release in about 7 minutes, not 24).
-const relJob = (name) => /\n  [a-z-]+:\n/.test(rel) ? (rel.split(/\n(?=  [a-z-]+:\n)/).find((j) => j.startsWith(`  ${name}:\n`)) ?? '') : '';
+const relJob = (name) => /\n  [a-z-]+:\n/.test(rel) ? (rel.split(/\n(?=  [a-z-]+:\n)/).find((j) => j.startsWith(`  ${name}:\n`)) ?? '').replace(/(\n *#[^\n]*|\n)+$/, '\n') : '';
 const [relChecksJob, relAreas, relTag] = ['checks', 'areas', 'tag'].map(relJob);
 const relAreaSteps = relAreas.split('\n      - ');
 const relShardJobs = areas.shards?.jobs ?? [];
@@ -162,7 +161,7 @@ for (const [n, j] of [['checks', relChecksJob], ['areas', relAreas]]) {
 check('release: the areas jobs check out the guarded commit with full history and may only read', /ref: \$\{\{ needs\.guard\.outputs\.sha \}\}\n\s+fetch-depth: '0'\n\s+persist-credentials: false/.test(relAreas) && /\n    permissions:\n      contents: read\n    (?!  )/.test(relAreas) && /\n    env:\n      SHA: \$\{\{ needs\.guard\.outputs\.sha \}\}\n/.test(relAreas));
 const relNode = (t) => [...t.matchAll(/node-version: (\d+)/g)].map((m) => m[1]);
 check('release: the areas jobs run on the same Node as the checks job', relNode(relAreas).length > 0 && JSON.stringify(relNode(relAreas)) === JSON.stringify(relNode(relChecksJob)), `${relNode(relAreas)} vs ${relNode(relChecksJob)}`);
-check('release: the tag message carries the marker line, written only by the tag job after the checks', /\n  tag:\n\s+needs: \[guard, checks\]/.test(rel) && /\n  tag:\n[\s\S]*printf '\\nchecks: areas-v2\\n'/.test(rel));
+check('release: the tag message carries the marker line, written only by the tag job after the checks', /\n  tag:\n\s+needs: \[guard, checks, areas\]\n/.test(rel) && /\n  tag:\n[\s\S]*printf '\\nchecks: areas-v2\\n'/.test(rel));
 // Finding 1: actions/checkout rewrites an annotated tag as lightweight; the guard must re-fetch it (forced) before it reads the type.
 const prodGuard = flows['deploy-prod.yml'];
 const refetch = prodGuard.search(/git (?:-c [^\n]*)?fetch [^\n]*--force[^\n]*"refs\/tags\/\$TAG:refs\/tags\/\$TAG"/);
