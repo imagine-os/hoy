@@ -148,7 +148,7 @@ const relEnv = (x) => /MODE: \$\{\{ steps\.mode\.outputs\.mode \}\}/.test(x) && 
 check('release: each areas job asks run-areas --plan for its share, then runs it with --shard; mode, areas and shard through env', relShare !== '' && relRun !== '' && relEnv(relShare) && relEnv(relRun), `${relShare}\n${relRun}`);
 check('release: the area checks get the production build as QA_PROD_DIST', /QA_PROD_DIST: \$\{\{ runner\.temp \}\}\/prod$/m.test(relRun));
 const relFirstInstall = relAreaSteps.findIndex((x) => /run: npm ci$/m.test(x));
-check('release: an areas job with an empty share skips install, build and run', !!relShareId && relFirstInstall > 0 && relAreaSteps.slice(relFirstInstall).filter((x) => /run: /.test(x)).length >= 4 && relAreaSteps.slice(relFirstInstall).filter((x) => /run: /.test(x)).every((x) => x.includes(`if: steps.${relShareId}.outputs.count != '0'`)));
+check('release: an areas job with an empty share skips install, build and run', !!relShareId && relFirstInstall > 0 && relAreaSteps.slice(relFirstInstall).filter((x) => /run: /.test(x)).length >= 4 && relAreaSteps.slice(relFirstInstall).filter((x) => /run: /.test(x)).every((x) => new RegExp(`(^|\\n) *if: steps\\.${relShareId}\\.outputs\\.count != '0'(\\n|$)`).test(x)));
 check('release: the areas jobs build production stamped with the release tag, and no review build', /RELEASE_TAG: v\$\{\{ inputs\.version \}\}\n\s+run: npm run build:production && cp -R dist "\$RUNNER_TEMP\/prod" && cp -R dist-private "\$RUNNER_TEMP\/prod-private"$/m.test(relAreas) && !/npm run build( |$)/m.test(relAreas));
 check('release: the checks job no longer runs the area scripts (the areas jobs do)', relChecksJob !== '' && !relChecksJob.includes('run-areas.mjs') && relAreas.includes('run-areas.mjs'));
 const relPlan = (j) => { const st = j.split('\n      - '); return st.filter((x) => /^name: (Plan \(|A release always runs)/.test(x)).map((x) => x.trimEnd()).join('\n---\n'); };
@@ -159,6 +159,13 @@ for (const [n, j] of [['checks', relChecksJob], ['areas', relAreas]]) {
   check(`release: the ${n} job has timeout-minutes of 8 or less`, Number.isInteger(minutes) && minutes <= 8, String(minutes));
 }
 check('release: the areas jobs check out the guarded commit with full history and may only read', /ref: \$\{\{ needs\.guard\.outputs\.sha \}\}\n\s+fetch-depth: '0'\n\s+persist-credentials: false/.test(relAreas) && /\n    permissions:\n      contents: read\n    (?!  )/.test(relAreas) && /\n    env:\n      SHA: \$\{\{ needs\.guard\.outputs\.sha \}\}\n/.test(relAreas));
+check('release: every job has timeout-minutes of 8 or less (guard and tag too)', ['guard', 'checks', 'areas', 'tag'].every((n) => { const m = Number(/\n    timeout-minutes: (\d+)\n/.exec(relJob(n))?.[1] ?? NaN); return Number.isInteger(m) && m <= 8; }));
+// setup-node's cache step fails a job whose npm cache folder does not exist; an areas job with an empty share installs nothing.
+check('release: the areas jobs do not use the setup-node npm cache (a job that installs nothing would fail in its cleanup)', relAreas !== '' && !/\n\s+cache: /.test(relAreas));
+const relBuildAt = relAreaSteps.findIndex((x) => /run: npm run build:production/.test(x));
+const relBundleAt = relAreaSteps.findIndex((x) => /run: QA_PROD_ONLY=1 QA_PROD_DIST=dist QA_STRICT_DEMO_DATA=1 node scripts\/test-auth-builds\.mjs$/m.test(x));
+check('release: each areas job runs the strict production bundle check on its own build, before its browser checks', relBuildAt > 0 && relBundleAt > relBuildAt && relBundleAt < relAreaSteps.indexOf(relRun));
+check('release: the checks job no longer copies its build for area checks that run elsewhere', relChecksJob !== '' && !/RUNNER_TEMP\/prod/.test(relChecksJob));
 const relNode = (t) => [...t.matchAll(/node-version: (\d+)/g)].map((m) => m[1]);
 check('release: the areas jobs run on the same Node as the checks job', relNode(relAreas).length > 0 && JSON.stringify(relNode(relAreas)) === JSON.stringify(relNode(relChecksJob)), `${relNode(relAreas)} vs ${relNode(relChecksJob)}`);
 check('release: the tag message carries the marker line, written only by the tag job after the checks', /\n  tag:\n\s+needs: \[guard, checks, areas\]\n/.test(rel) && /\n  tag:\n[\s\S]*printf '\\nchecks: areas-v2\\n'/.test(rel));
