@@ -10,6 +10,7 @@
 // Run: node scripts/test-release-wiring.mjs
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { reporter } from './lib/launch-qa.mjs';
+import { matrixProblems } from './ci/run-areas.mjs';
 
 const { check, done } = reporter('release wiring');
 const semver = (v) => v.split('.').map(Number);
@@ -130,7 +131,37 @@ check('release: still refuses a version not higher than the last release', /is n
 check('release: the plan runs affected-areas in release mode (base: the last verified release)', /node scripts\/ci\/affected-areas\.mjs --release/.test(rel));
 check('release: a release always runs at least the fast checks (mode none counts as fast)', /none\) mode=fast/.test(rel));
 check('release: the area scripts run in one go (no --shard: Cut release keeps one job)', /node scripts\/ci\/run-areas\.mjs/.test(rel) && !/--shard/.test(rel));
-check('release: the area scripts run in the checks job', /\n  checks:\n[\s\S]*node scripts\/ci\/run-areas\.mjs --mode "\$MODE" --areas "\$AREAS"[\s\S]*\n  tag:\n/.test(rel));
+// Cut release runs the browser checks as Auth checks does: one areas job per areas.json shards item, beside the checks
+// job, and the tag job waits for every one of them (owner 2026-12-02: Cut release in about 7 minutes, not 24).
+const relJob = (name) => /\n  [a-z-]+:\n/.test(rel) ? (rel.split(/\n(?=  [a-z-]+:\n)/).find((j) => j.startsWith(`  ${name}:\n`)) ?? '') : '';
+const [relChecksJob, relAreas, relTag] = ['checks', 'areas', 'tag'].map(relJob);
+const relAreaSteps = relAreas.split('\n      - ');
+const relShardJobs = areas.shards?.jobs ?? [];
+const relMatrix = /\n\s+shard: \[([0-9, ]*)\]/.exec(relAreas)?.[1]?.split(',').map((x) => Number(x.trim()));
+const relMp = matrixProblems(areas, relMatrix ?? null);
+check('release: an areas job whose matrix runs every shards job exactly once (matrixProblems)', relAreas !== '' && relShardJobs.length > 0 && relMp.length === 0 && JSON.stringify(relMatrix) === JSON.stringify(relShardJobs.map((_, i) => i + 1)), `${JSON.stringify(relMatrix)}; ${relMp.join('; ')}`);
+check('release: the areas matrix has no include: or exclude:, and fail-fast: false', relAreas !== '' && !/\n\s+(include|exclude):/.test(relAreas) && /\n\s+fail-fast: false\n/.test(relAreas));
+check('release: the areas jobs are named areas (<job number>) and need the guard', /\n    name: areas \(\$\{\{ matrix\.shard \}\}\)\n/.test(relAreas) && /\n    needs: guard\n/.test(relAreas));
+const relShare = relAreaSteps.find((x) => /run: node scripts\/ci\/run-areas\.mjs --mode "\$MODE" --areas "\$AREAS" --shard "\$SHARD" --plan$/m.test(x)) ?? '';
+const relShareId = /\n\s+id: ([a-z]+)\n/.exec(relShare)?.[1];
+const relRun = relAreaSteps.find((x) => /run: node scripts\/ci\/run-areas\.mjs --mode "\$MODE" --areas "\$AREAS" --shard "\$SHARD"$/m.test(x)) ?? '';
+const relEnv = (x) => /MODE: \$\{\{ steps\.mode\.outputs\.mode \}\}/.test(x) && /AREAS: \$\{\{ steps\.plan\.outputs\.areas \}\}/.test(x) && /SHARD: \$\{\{ matrix\.shard \}\}/.test(x);
+check('release: each areas job asks run-areas --plan for its share, then runs it with --shard; mode, areas and shard through env', relShare !== '' && relRun !== '' && relEnv(relShare) && relEnv(relRun), `${relShare}\n${relRun}`);
+check('release: the area checks get the production build as QA_PROD_DIST', /QA_PROD_DIST: \$\{\{ runner\.temp \}\}\/prod$/m.test(relRun));
+const relFirstInstall = relAreaSteps.findIndex((x) => /run: npm ci$/m.test(x));
+check('release: an areas job with an empty share skips install, build and run', !!relShareId && relFirstInstall > 0 && relAreaSteps.slice(relFirstInstall).filter((x) => /run: /.test(x)).length >= 4 && relAreaSteps.slice(relFirstInstall).filter((x) => /run: /.test(x)).every((x) => x.includes(`if: steps.${relShareId}.outputs.count != '0'`)));
+check('release: the areas jobs build production stamped with the release tag, and no review build', /RELEASE_TAG: v\$\{\{ inputs\.version \}\}\n\s+run: npm run build:production && cp -R dist "\$RUNNER_TEMP\/prod" && cp -R dist-private "\$RUNNER_TEMP\/prod-private"$/m.test(relAreas) && !/npm run build( |$)/m.test(relAreas));
+check('release: the checks job no longer runs the area scripts (the areas jobs do)', relChecksJob !== '' && !relChecksJob.includes('run-areas.mjs') && relAreas.includes('run-areas.mjs'));
+const relPlan = (j) => { const st = j.split('\n      - '); return st.filter((x) => /^name: (Plan \(|A release always runs)/.test(x)).map((x) => x.trimEnd()).join('\n---\n'); };
+check('release: the plan and the "at least fast" step are the same text in the checks job and the areas jobs', relPlan(relChecksJob).includes('--release --head "$SHA"') && relPlan(relChecksJob).includes('none) mode=fast') && relPlan(relChecksJob) === relPlan(relAreas), relPlan(relAreas).slice(0, 300));
+check('release: the tag job needs the guard, the checks and every areas job, with no if: of its own', /\n    needs: \[guard, checks, areas\]\n/.test(relTag) && !/\n    if:/.test(relTag) && !/always\(\)|failure\(\)|cancelled\(\)|continue-on-error/.test(rel));
+for (const [n, j] of [['checks', relChecksJob], ['areas', relAreas]]) {
+  const minutes = Number(/\n    timeout-minutes: (\d+)\n/.exec(j)?.[1] ?? NaN);
+  check(`release: the ${n} job has timeout-minutes of 8 or less`, Number.isInteger(minutes) && minutes <= 8, String(minutes));
+}
+check('release: the areas jobs check out the guarded commit with full history and may only read', /ref: \$\{\{ needs\.guard\.outputs\.sha \}\}\n\s+fetch-depth: '0'\n\s+persist-credentials: false/.test(relAreas) && /\n    permissions:\n      contents: read\n    (?!  )/.test(relAreas) && /\n    env:\n      SHA: \$\{\{ needs\.guard\.outputs\.sha \}\}\n/.test(relAreas));
+const relNode = (t) => [...t.matchAll(/node-version: (\d+)/g)].map((m) => m[1]);
+check('release: the areas jobs run on the same Node as the checks job', relNode(relAreas).length > 0 && JSON.stringify(relNode(relAreas)) === JSON.stringify(relNode(relChecksJob)), `${relNode(relAreas)} vs ${relNode(relChecksJob)}`);
 check('release: the tag message carries the marker line, written only by the tag job after the checks', /\n  tag:\n\s+needs: \[guard, checks\]/.test(rel) && /\n  tag:\n[\s\S]*printf '\\nchecks: areas-v2\\n'/.test(rel));
 // Finding 1: actions/checkout rewrites an annotated tag as lightweight; the guard must re-fetch it (forced) before it reads the type.
 const prodGuard = flows['deploy-prod.yml'];
