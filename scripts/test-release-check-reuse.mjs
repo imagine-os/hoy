@@ -44,6 +44,23 @@ for (const name of ['guard', 'checks', 'tag']) {
     check(`refuses ${name} job conclusion ${conclusion}`, !(await reuse([{ workflow_runs: [run] }, run, { ...jobs, jobs: jobs.jobs.map((j) => (j.name === name ? { ...j, conclusion } : j)) }, run])));
   }
 }
+// The areas jobs (scripts/ci/areas.json shards): a release cut with them is reused only when every one passed. The
+// tag job already needs them; this does not rely on that staying true.
+const legs = (n, over = {}) => Array.from({ length: n }, (_, i) => ({ name: `areas (${i + 1})`, run_id: 123, head_sha: sha, status: 'completed', conclusion: 'success', ...(over[i + 1] ?? {}) }));
+const withLegs = (list) => ({ total_count: 3 + list.length, jobs: [...jobs.jobs, ...list] });
+check('areas: reuses when the 5 expected areas jobs all succeeded', await reuse([{ workflow_runs: [run] }, run, withLegs(legs(5)), run], { areaJobs: 5 }));
+for (const conclusion of ['failure', 'skipped', 'cancelled', 'timed_out', null]) {
+  check(`areas: refuses an areas job with conclusion ${conclusion}, even with the tag job green`, !(await reuse([{ workflow_runs: [run] }, run, withLegs(legs(5, { 3: { conclusion } })), run], { areaJobs: 5 })));
+}
+check('areas: refuses when an expected areas job is missing', !(await reuse([{ workflow_runs: [run] }, run, withLegs(legs(4)), run], { areaJobs: 5 })));
+check('areas: refuses when no areas job ran but 5 are expected', !(await reuse([{ workflow_runs: [run] }, run, jobs, run], { areaJobs: 5 })));
+check('areas: refuses a duplicate areas job in place of a missing one', !(await reuse([{ workflow_runs: [run] }, run, withLegs([...legs(4), legs(1)[0]]), run], { areaJobs: 5 })));
+check('areas: refuses an areas job from another run or commit', !(await reuse([{ workflow_runs: [run] }, run, withLegs(legs(5, { 2: { run_id: 9 } })), run], { areaJobs: 5 })) && !(await reuse([{ workflow_runs: [run] }, run, withLegs(legs(5, { 2: { head_sha: 'b'.repeat(40) } })), run], { areaJobs: 5 })));
+check('areas: refuses any other job that did not succeed', !(await reuse([{ workflow_runs: [run] }, run, withLegs([...legs(5), { name: 'extra', run_id: 123, head_sha: sha, status: 'completed', conclusion: 'failure' }]), run], { areaJobs: 5 })));
+for (const areaJobs of [-1, 1.5, '5', NaN, 101]) {
+  check(`areas: refuses a malformed expected count ${String(areaJobs)}`, !(await reuse([{ workflow_runs: [run] }, run, withLegs(legs(5)), run], { areaJobs })));
+}
+check('areas: the script reads the expected count from scripts/ci/areas.json shards', /areas\.json/.test(readFileSync('scripts/release-check-reuse.mjs', 'utf8')) && /shards/.test(readFileSync('scripts/release-check-reuse.mjs', 'utf8')));
 check('refuses a partial run (no tag job)', !(await reuse([{ workflow_runs: [run] }, run, { total_count: 2, jobs: jobs.jobs.slice(0, 2) }, run])));
 for (const [label, response] of [['missing', undefined], ['empty', {}], ['no jobs', { total_count: 3, jobs: [] }], ['over 100', { ...jobs, total_count: 101 }], ['a duplicate job', { ...jobs, total_count: 4, jobs: [...jobs.jobs, jobs.jobs[1]] }]]) {
   check(`refuses incomplete or ambiguous jobs (${label})`, !(await reuse([{ workflow_runs: [run] }, run, response])));

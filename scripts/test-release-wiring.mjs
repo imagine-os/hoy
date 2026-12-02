@@ -144,15 +144,19 @@ check('release: the areas jobs are named areas (<job number>) and need the guard
 const relShare = relAreaSteps.find((x) => /run: node scripts\/ci\/run-areas\.mjs --mode "\$MODE" --areas "\$AREAS" --shard "\$SHARD" --plan$/m.test(x)) ?? '';
 const relShareId = /\n\s+id: ([a-z]+)\n/.exec(relShare)?.[1];
 const relRun = relAreaSteps.find((x) => /run: node scripts\/ci\/run-areas\.mjs --mode "\$MODE" --areas "\$AREAS" --shard "\$SHARD"$/m.test(x)) ?? '';
-const relEnv = (x) => /MODE: \$\{\{ steps\.mode\.outputs\.mode \}\}/.test(x) && /AREAS: \$\{\{ steps\.plan\.outputs\.areas \}\}/.test(x) && /SHARD: \$\{\{ matrix\.shard \}\}/.test(x);
+const relEnv = (x) => /MODE: \$\{\{ needs\.guard\.outputs\.mode \}\}/.test(x) && /AREAS: \$\{\{ needs\.guard\.outputs\.areas \}\}/.test(x) && /SHARD: \$\{\{ matrix\.shard \}\}/.test(x);
 check('release: each areas job asks run-areas --plan for its share, then runs it with --shard; mode, areas and shard through env', relShare !== '' && relRun !== '' && relEnv(relShare) && relEnv(relRun), `${relShare}\n${relRun}`);
 check('release: the area checks get the production build as QA_PROD_DIST', /QA_PROD_DIST: \$\{\{ runner\.temp \}\}\/prod$/m.test(relRun));
 const relFirstInstall = relAreaSteps.findIndex((x) => /run: npm ci$/m.test(x));
 check('release: an areas job with an empty share skips install, build and run', !!relShareId && relFirstInstall > 0 && relAreaSteps.slice(relFirstInstall).filter((x) => /run: /.test(x)).length >= 4 && relAreaSteps.slice(relFirstInstall).filter((x) => /run: /.test(x)).every((x) => new RegExp(`(^|\\n) *if: steps\\.${relShareId}\\.outputs\\.count != '0'(\\n|$)`).test(x)));
 check('release: the areas jobs build production stamped with the release tag, and no review build', /RELEASE_TAG: v\$\{\{ inputs\.version \}\}\n\s+run: npm run build:production && cp -R dist "\$RUNNER_TEMP\/prod" && cp -R dist-private "\$RUNNER_TEMP\/prod-private"$/m.test(relAreas) && !/npm run build( |$)/m.test(relAreas));
 check('release: the checks job no longer runs the area scripts (the areas jobs do)', relChecksJob !== '' && !relChecksJob.includes('run-areas.mjs') && relAreas.includes('run-areas.mjs'));
-const relPlan = (j) => { const st = j.split('\n      - '); return st.filter((x) => /^name: (Plan \(|A release always runs)/.test(x)).map((x) => x.trimEnd()).join('\n---\n'); };
-check('release: the plan and the "at least fast" step are the same text in the checks job and the areas jobs', relPlan(relChecksJob).includes('--release --head "$SHA"') && relPlan(relChecksJob).includes('none) mode=fast') && relPlan(relChecksJob) === relPlan(relAreas), relPlan(relAreas).slice(0, 300));
+// One plan for the whole run: the guard job plans, and the checks job and every areas job read its outputs. Jobs that
+// planned for themselves could disagree if a marked tag appeared while the run was going.
+const relGuard = relJob('guard');
+check('release: the guard job plans once (affected-areas --release on this commit, then "at least fast") and hands out mode and areas', /node scripts\/ci\/affected-areas\.mjs --release --head "\$GITHUB_SHA"/.test(relGuard) && /none\) mode=fast ;; fast\|areas\|all\) mode="\$PLAN_MODE" ;; \*\) mode=all ;;/.test(relGuard) && /\n      mode: \$\{\{ steps\.mode\.outputs\.mode \}\}\n/.test(relGuard) && /\n      areas: \$\{\{ steps\.plan\.outputs\.areas \}\}\n/.test(relGuard));
+check('release: no other job plans for itself (affected-areas runs in the guard job only)', relGuard !== '' && (rel.match(/affected-areas\.mjs/g) ?? []).length === (relGuard.match(/affected-areas\.mjs/g) ?? []).length && !/steps\.(plan|mode)\./.test(relChecksJob + relAreas));
+check('release: the checks job reads the guard\'s mode', /needs\.guard\.outputs\.mode == 'areas' \|\| needs\.guard\.outputs\.mode == 'all'/.test(relChecksJob));
 check('release: the tag job needs the guard, the checks and every areas job, with no if: of its own', /\n    needs: \[guard, checks, areas\]\n/.test(relTag) && !/\n    if:/.test(relTag) && !/always\(\)|failure\(\)|cancelled\(\)|continue-on-error/.test(rel));
 for (const [n, j] of [['checks', relChecksJob], ['areas', relAreas]]) {
   const minutes = Number(/\n    timeout-minutes: (\d+)\n/.exec(j)?.[1] ?? NaN);

@@ -69,6 +69,8 @@ check('the workflow has an areas job whose matrix is exactly 1..shards.jobs.leng
 const mp = matrixProblems(config, matrix ?? null);
 check('matrixProblems: the areas job\'s matrix.shard list runs every shards job exactly once', areasJob !== '' && mp.length === 0, mp.join('; '));
 check('the areas matrix does not stop the other jobs when one fails (fail-fast: false)', /\n\s+fail-fast: false\n/.test(areasJob));
+// setup-node's cache step fails a job whose npm cache folder does not exist; an areas job with an empty share installs nothing.
+check('the areas jobs do not use the setup-node npm cache (a job that installs nothing would fail in its cleanup)', areasJob !== '' && !/\n\s+cache: /.test(areasJob));
 check('the areas matrix has no include: or exclude: (they change the job list behind shard)', areasJob !== '' && !/\n\s+(include|exclude):/.test(areasJob));
 check('the areas jobs are named areas (<job number>), as the Company OS README and checklist call them', /\n    name: areas \(\$\{\{ matrix\.shard \}\}\)\n/.test(areasJob), /\n    name: ([^\n]*)/.exec(areasJob)?.[1]);
 const areaSteps = areasJob.split('\n      - ');
