@@ -47,7 +47,10 @@ const PRODUCTS = [
   { id: 'prd_trial', data: { key: 'trial', name: 'Clase de prueba', kind: 'trial', price: 30000, credits: 1, validity_days: 30, active: true, freezable: false, audience: null, valid_from: '2026-01-01', valid_until: null }, createdAt: at, updatedAt: at },
   { id: 'prd_single', data: { key: 'single', name: 'Clase individual', kind: 'single', price: 45000, credits: 1, validity_days: 30, active: true, freezable: false, audience: null, valid_from: '2026-01-01', valid_until: null }, createdAt: at, updatedAt: at },
 ];
-const iso = (ms) => new Date(Date.now() + ms).toISOString();
+// The whole test runs on a fixed day before the online booking cutoff (src/data/publicBookingCutoff.ts): a class
+// "tomorrow" on the real calendar is closed to the public and would be disabled.
+const CLOCK_SHIFT = Date.parse('2026-12-01T15:00:00Z') - Date.now();
+const iso = (ms) => new Date(Date.now() + CLOCK_SHIFT + ms).toISOString();
 /** A class tomorrow (`/query` occurrence); `booked` is the server's count. */
 const occurrence = (booked) => ({ id: 'occ_9', data: { title: 'Pulso', starts_at: iso(26 * 3600_000), ends_at: iso(27 * 3600_000), capacity: 15, booked_count: booked, status: api.calendarCancelled ? 'cancelled' : 'scheduled', resource: null, coach: null, schedule: null }, createdAt: at, updatedAt: at });
 const api = {};
@@ -168,6 +171,13 @@ async function open(path = '/', { lang = 'es', width = 1280 } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: 'reduce' });
   await ctx.route(/^https?:\/\/(?!127\.0\.0\.1)/, (r) => r.abort());
   await ctx.route(`https://${HOST}/npm/@clerk/clerk-js@*/dist/clerk.browser.js`, (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: FAKE_CLERK }));
+  await ctx.addInitScript((shift) => {
+    const Real = Date;
+    window.Date = class extends Real {
+      constructor(...args) { if (args.length) super(...args); else super(Real.now() + shift); }
+      static now() { return Real.now() + shift; }
+    };
+  }, CLOCK_SHIFT);
   await ctx.addInitScript(({ accounts, pk, lang }) => {
     window.__fakeClerkConfig = { accounts, publishableKey: pk };
     if (!sessionStorage.getItem('qa-init')) { sessionStorage.setItem('qa-init', '1'); localStorage.setItem('hoyos.lang', lang); }
