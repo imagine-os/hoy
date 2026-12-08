@@ -10,6 +10,8 @@ declare global { interface Window { fbq?: Fbq; _fbq?: Fbq } }
 let pixelId: string | null = null;
 let appOpened = false;
 let lastRoute: string | null = null;
+let ready = false;
+let waiting: (() => void) | null = null;
 
 export const pixelLoaded = (): boolean => pixelId !== null;
 export const appWasOpened = (): boolean => appOpened;
@@ -30,19 +32,28 @@ function load(id: string): void {
   const script = document.createElement('script');
   script.async = true;
   script.src = 'https://connect.facebook.net/en_US/fbevents.js';
+  script.onload = () => { ready = true; waiting?.(); waiting = null; };
   document.head.append(script);
   pixelId = id;
 }
 
-/** One PageView per page entry, plus a generic ViewContent on a class page. The caller has checked the page. */
-export function trackPage(id: string, route: string, classPage: boolean): void {
+/**
+ * One PageView per page entry, plus a ViewContent on a class page. The caller has checked the page.
+ * Meta reads the address when it sends, not when we ask, so nothing is queued before its script has arrived, and the
+ * event is dropped if the address or `stillAllowed` has changed by then.
+ */
+export function trackPage(id: string, route: string, classPage: boolean, stillAllowed: () => boolean): void {
   if (appOpened) return;
   if (!pixelId) load(id);
-  if (lastRoute === route) return;
-  lastRoute = route;
-  window.fbq?.('trackSingle', id, 'PageView');
-  // A fixed label: no class name, teacher, time or id leaves the site.
-  if (classPage) window.fbq?.('trackSingle', id, 'ViewContent', { content_name: 'Studio class', content_ids: ['studio-class'], content_type: 'product' });
+  const address = window.location.href;
+  const send = () => {
+    if (appOpened || lastRoute === route || window.location.href !== address || !stillAllowed()) return;
+    lastRoute = route;
+    window.fbq?.('trackSingle', id, 'PageView');
+    // Fixed values. The page address Meta reads still shows which class page it was.
+    if (classPage) window.fbq?.('trackSingle', id, 'ViewContent', { content_name: 'Studio class', content_ids: ['studio-class'], content_type: 'product' });
+  };
+  if (ready) send(); else waiting = send;
 }
 
 /** Meta's own cookies, removed when the visitor says no. */

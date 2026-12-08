@@ -1,5 +1,5 @@
 /**
- * Where and when HOY may run Meta's Pixel. Deny by default. Pure, no imports with side effects: the Node test loads it.
+ * Where and when HOY may run Meta's Pixel. Deny by default. Pure, no imports.
  * Only public website pages without a form that takes personal details; never the app, sign-in or staff routes.
  */
 const PAGES = new Set([
@@ -43,5 +43,3 @@ export function signedIn(cookie: string): boolean {
     return false;
   });
 }
-
-export const validPixelId = (id: unknown): id is string => typeof id === 'string' && /^\d{10,20}$/.test(id);

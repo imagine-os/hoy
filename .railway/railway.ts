@@ -51,6 +51,9 @@ export default defineRailway((ctx) => {
       // (else Coming Soon), or SITE_LIVE_AT opens it at an instant. Kept across deploys; unset = Coming Soon.
       SITE_LIVE: preserve(),
       SITE_LIVE_AT: preserve(),
+      // The public website's Meta Pixel id, set by hand in Railway when tracking is switched on; kept across deploys.
+      // Unset: no consent question, no script.
+      META_PIXEL_ID: preserve(),
       // The signed-out website's read-only Company OS identity (ADR 0029, role public_site), created by the operator and
       // set by hand in Railway. Without it here, "Apply infra" fails on the variable the service already has (test-hoy,
       // 2026-11-01). Unset: signed-out reads answer 401.

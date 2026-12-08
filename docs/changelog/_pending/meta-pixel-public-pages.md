@@ -10,6 +10,6 @@ Alternative rejected: a sandboxed or separate-origin frame (#175, #187): Meta's 
 
 Not covered: CompleteRegistration and InitiateCheckout (inside the app: a server-side send, later), Purchase (needs the online payment flow). Events Manager must keep automatic advanced matching off. The privacy notice needs an advertising paragraph (owner's side).
 
-Residual risk: any script on this origin can read what the origin stores; the signed-in check and the fresh document narrow it, they do not remove it (a sign-in in another tab while a public page stays open).
+Residual risk: any script on this origin can read what the origin stores; the signed-in check and the fresh document narrow it, they do not remove it. A visitor's Allow stays on that browser until changed, including on a shared device.
 
-Files: src/measurement/, SiteShell.tsx, website/strings.ts, App.tsx, auth/appConfig.ts, server/config.mjs, server/app.mjs, server/README.md.
+Files: src/measurement/, SiteShell.tsx, website/strings.ts, App.tsx, auth/appConfig.ts, coming-soon/pages.tsx (the home page keeps the ad's query), .railway/railway.ts, server/config.mjs, server/app.mjs, server/README.md.
