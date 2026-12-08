@@ -19,6 +19,7 @@ import './blue-red.css';
 import { useSiteEdition } from './edition';
 import { useLaunchConfig } from '../../config/launch';
 import { Icon } from '../../components/atom/Icon/Icon';
+import { AdMeasurement } from '../../measurement/AdMeasurement';
 import { SiteArchiveNotice } from '../../components/molecule/SiteArchiveNotice/SiteArchiveNotice';
 import { SiteVersionSelect } from '../../components/molecule/SiteVersionSelect/SiteVersionSelect';
 
@@ -131,6 +132,7 @@ export function SiteShell({ children }: { children: ReactNode }) {
         <div className="container site-foot-bottom">
           {reviewTools && edition === "sanctuary" && version !== 'photos' && <p className="site-concept-note">{t("site.new.demo")}</p>}
           {reviewTools && <a className="small" href="https://github.com/imagine-os/hoy/blob/main/docs/website-versions.md" target="_blank" rel="noreferrer">{t("site.edition.history")} ↗</a>}
+          <AdMeasurement />
           <span className="xs muted">{t('site.footer.rights', { year: studioParts(new Date()).year, name: tenant.legalName })}</span>
         </div>
       </footer>

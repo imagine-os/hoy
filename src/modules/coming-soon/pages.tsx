@@ -1,4 +1,4 @@
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { useLayout } from '../../layout/useLayout';
 import { useI18n } from '../../i18n/I18nProvider';
 import { EmptyState } from '../../components/molecule/EmptyState/EmptyState';
@@ -25,9 +25,11 @@ export function ComingSoonPage() {
 }
 /** SW-08 — `/` shows Coming Soon until the go-live setting (src/config/launch.ts) flips, then the public website. */
 export function RootEntry() {
+  // An ad lands on `/?utm_…&fbclid=…`: keep the query on the way to the home page.
+  const { search } = useLocation();
   const config = useLaunchConfig();
   const settled = useLaunchSettled();
   const entry = rootEntry({ production: PRODUCTION_BUILD, live: siteIsLive(config), settled });
   if (entry === 'wait') return <Waiting />;
-  return entry === 'site' ? <Navigate to="/site" replace /> : <ComingSoonPage />;
+  return entry === 'site' ? <Navigate to={{ pathname: '/site', search }} replace /> : <ComingSoonPage />;
 }

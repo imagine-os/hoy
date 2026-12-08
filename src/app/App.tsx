@@ -18,6 +18,7 @@ import { PRODUCTION_BUILD } from '../config/launch';
 import { WireframeGate } from './WireframeGate';
 import { PrivateDocsWatch } from '../modules/docs/PrivateDocsWatch';
 import { SiteHandoff, SiteRouter } from './SiteRouter';
+import { markAppOpened, pixelLoaded } from '../measurement/pixel';
 import { bootRoute, cleanPathOf } from '../modules/website/paths';
 
 /**
@@ -41,12 +42,23 @@ export function App() {
   publishManifest(allRoutes);
   const [mode, setMode] = useState(currentMode);
   useEffect(() => {
-    const pop = () => setMode(currentMode());
+    const pop = () => {
+      const next = currentMode();
+      // Meta's script may not follow anyone into the app: start the app in a fresh document.
+      if (next === 'hash' && pixelLoaded()) window.location.reload();
+      else setMode(next);
+    };
     window.addEventListener('popstate', pop);
     return () => window.removeEventListener('popstate', pop);
   }, []);
   // The website leaving for the app (`/#/app/…`), and a website route reached inside the app moving to its real path.
-  const leave = useCallback((href: string, replace: boolean) => { window.history[replace ? 'replaceState' : 'pushState'](null, '', href); setMode('hash'); }, []);
+  const leave = useCallback((href: string, replace: boolean) => {
+    window.history[replace ? 'replaceState' : 'pushState'](null, '', href);
+    if (pixelLoaded()) window.location.reload();
+    else setMode('hash');
+  }, []);
+  // A document that has shown the app (or sign-in) never loads Meta's script afterwards.
+  useEffect(() => { if (PRODUCTION_BUILD && mode === 'hash') markAppOpened(); }, [mode]);
   const handoff = useCallback((href: string) => { window.history.replaceState(null, '', href); setMode('path'); }, []);
   const siteOnPaths = PRODUCTION_BUILD && mode === 'hash';
   return (
