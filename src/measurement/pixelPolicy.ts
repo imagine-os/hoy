@@ -15,6 +15,12 @@ export const isClassRoute = (route: string): boolean => CLASS_PAGE.test(route);
 /** Meta reads the whole address, so only ad parameters and a plain anchor may be on it. */
 const AD_PARAMS = new Set(['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'utm_id', 'fbclid']);
 
+/** The ad parameters of a query (`?utm_…&fbclid=…`), and nothing else; empty when there are none. */
+export function adQuery(search: string): string {
+  const kept = new URLSearchParams([...new URLSearchParams(search)].filter(([key]) => AD_PARAMS.has(key))).toString();
+  return kept ? `?${kept}` : '';
+}
+
 export function addressClean(search: string, hash: string): boolean {
   if (hash && !/^#[A-Za-z0-9_-]*$/.test(hash)) return false;
   for (const key of new URLSearchParams(search).keys()) if (!AD_PARAMS.has(key)) return false;

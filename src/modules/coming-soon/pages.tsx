@@ -7,6 +7,7 @@ import { PRODUCTION_BUILD, siteIsLive, useLaunchConfig, useLaunchSettled } from 
 import { useSession } from '../../auth/SessionProvider';
 import { comingSoonEntry, rootEntry } from './entry';
 import { comingSoonSpec } from './specs';
+import { adQuery } from '../../measurement/pixelPolicy';
 /** While the launch settings or the session are read: the app's own loading state, not a blank page. */
 function Waiting() {
   const { t } = useI18n();
@@ -25,11 +26,11 @@ export function ComingSoonPage() {
 }
 /** SW-08 — `/` shows Coming Soon until the go-live setting (src/config/launch.ts) flips, then the public website. */
 export function RootEntry() {
-  // An ad lands on `/?utm_…&fbclid=…`: keep the query on the way to the home page.
+  // An ad lands on `/?utm_…&fbclid=…`: keep those, and only those, on the way to the home page.
   const { search } = useLocation();
   const config = useLaunchConfig();
   const settled = useLaunchSettled();
   const entry = rootEntry({ production: PRODUCTION_BUILD, live: siteIsLive(config), settled });
   if (entry === 'wait') return <Waiting />;
-  return entry === 'site' ? <Navigate to={{ pathname: '/site', search }} replace /> : <ComingSoonPage />;
+  return entry === 'site' ? <Navigate to={{ pathname: '/site', search: adQuery(search) }} replace /> : <ComingSoonPage />;
 }
