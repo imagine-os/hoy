@@ -289,6 +289,10 @@ export const strings: StringTable = {
   'site.faq.more.eyebrow': { es: '¿Te quedó alguna duda?', en: 'Still wondering?' },
   'site.faq.more.title': { es: 'Te respondemos personalmente.', en: 'A person will answer you.' },
   'site.faq.more.body': { es: 'Escríbenos por WhatsApp o al correo y alguien del estudio te responde en horario de atención.', en: 'Write to us on WhatsApp or by email and someone at the studio answers during opening hours.' },
+  'site.ads.preferences': { es: 'Preferencias de publicidad', en: 'Advertising preferences' },
+  'site.ads.question': { es: '¿Nos permites usar Meta (Facebook e Instagram) para medir nuestros anuncios? Solo en las páginas públicas del sitio; puedes cambiarlo cuando quieras.', en: 'May we use Meta (Facebook and Instagram) to measure our ads? Only on the public pages of the site; you can change this at any time.' },
+  'site.ads.allow': { es: 'Permitir', en: 'Allow' },
+  'site.ads.decline': { es: 'No permitir', en: 'Decline' },
   'site.footer.faq': { es: 'Preguntas frecuentes', en: 'FAQ' },
 
   'site.legal.terms': { es: 'Términos y condiciones', en: 'Terms & conditions' },

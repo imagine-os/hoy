@@ -10,6 +10,8 @@ export interface AppConfig {
   apiBase: string;
   clerkPublishableKey: string;
   environment: string;
+  /** Meta Pixel for the public website's consented page events; absent means no tracking in this environment. */
+  metaPixelId?: string;
 }
 
 export function parseAppConfig(raw: unknown): AppConfig {
@@ -21,7 +23,8 @@ export function parseAppConfig(raw: unknown): AppConfig {
   const key = typeof v.clerkPublishableKey === 'string' && /^pk_(test|live)_[A-Za-z0-9$=+/_-]+$/.test(v.clerkPublishableKey) ? v.clerkPublishableKey : null;
   const environment = typeof v.environment === 'string' && v.environment.length <= 40 ? v.environment : 'unknown';
   if (!tenant || !apiBase || !key) throw new Error('app_config_invalid');
-  return { tenant, apiBase, clerkPublishableKey: key, environment };
+  const metaPixelId = typeof v.metaPixelId === 'string' && /^\d{10,20}$/.test(v.metaPixelId) ? v.metaPixelId : null;
+  return { tenant, apiBase, clerkPublishableKey: key, environment, ...(metaPixelId ? { metaPixelId } : {}) };
 }
 
 let pending: Promise<AppConfig> | null = null;

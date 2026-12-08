@@ -13,6 +13,7 @@ import { gateSettings } from './testGate.mjs';
  * @property {string|undefined} clerkSecretKey
  * @property {string|undefined} clerkJwtKey
  * @property {string|undefined} clerkPublishableKey
+ * @property {string|null} metaPixelId
  * @property {string[]} authorizedParties origins a session token may have been issued to (its `azp`)
  * @property {number} proxyBodyLimit
  * @property {number} webhookBodyLimit
@@ -58,6 +59,10 @@ export function loadConfig(env = process.env) {
   if (clerkPublishableKey && !/^pk_(test|live)_[A-Za-z0-9$=+/_-]+$/.test(clerkPublishableKey)) {
     problems.push('CLERK_PUBLISHABLE_KEY must be a Clerk publishable key (pk_…)');
   }
+
+  // The public website's Meta Pixel, served to the browser; unset means no tracking.
+  const metaPixelId = (env.META_PIXEL_ID ?? '').trim() || null;
+  if (metaPixelId && !/^\d{10,20}$/.test(metaPixelId)) problems.push('META_PIXEL_ID must be the Pixel\'s numeric id');
 
   // The website's signed-out reads (lane F): a Company OS read service identity, created by the operator per environment.
   const companyOsReadToken = (env.COMPANY_OS_READ_TOKEN ?? '').trim() || null;
@@ -117,6 +122,7 @@ export function loadConfig(env = process.env) {
     clerkSecretKey,
     clerkJwtKey,
     clerkPublishableKey,
+    metaPixelId,
     authorizedParties,
     proxyBodyLimit: int(env.PROXY_BODY_LIMIT_BYTES, 10 * 1024 * 1024),
     webhookBodyLimit: int(env.WEBHOOK_BODY_LIMIT_BYTES, 1024 * 1024),

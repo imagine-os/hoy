@@ -1,0 +1,8 @@
+.ad-consent-link { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; }
+.ad-consent {
+  position: fixed; z-index: 60; left: var(--sp-md); right: var(--sp-md); bottom: var(--sp-md);
+  max-width: 34rem; margin-inline: auto; padding: var(--sp-md); display: grid; gap: var(--sp-sm);
+  background: var(--color-surface); color: var(--color-ink); border: 1px solid var(--color-border);
+  border-radius: var(--r-md); box-shadow: var(--shadow-contact);
+}
+.ad-consent-actions { display: flex; flex-wrap: wrap; gap: var(--sp-sm); }

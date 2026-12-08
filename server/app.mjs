@@ -112,6 +112,7 @@ export async function createHandler(config, deps) {
     clerkPublishableKey: config.clerkPublishableKey ?? null,
     environment: config.environment,
     launch: config.launch,
+    ...(config.metaPixelId ? { metaPixelId: config.metaPixelId } : {}),
   });
 
   return async function handle(req, res) {
