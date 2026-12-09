@@ -1158,6 +1158,68 @@ await test('webhook: no signature headers → 400, too big → 413, GET → 405;
 });
 
 // ---------------------------------------------------------------------------------------------
+// POST /webhooks/payments/wompi → /webhooks/payments/wompi (online payments)
+// ---------------------------------------------------------------------------------------------
+const WOMPI_BODY = Buffer.from('{"event":"transaction.updated",  "data":{"transaction":{"id":"1-2","reference":"r_ñ","status":"APPROVED","amount_in_cents":3800000}},"timestamp":1761600000,"signature":{"properties":["transaction.id"],"checksum":"abc"}}\n', 'utf8');
+await test('payment webhook: the raw body, content type and checksum reach the API unchanged; no cookie, no authorization, no Svix headers', async () => {
+  seen.length = 0;
+  const r = await request('POST', '/webhooks/payments/wompi', {
+    'content-type': 'application/json; charset=utf-8',
+    'x-event-checksum': 'deadbeef',
+    authorization: 'Bearer should-not-pass',
+    cookie: 'x=1',
+    'x-forwarded-for': '1.2.3.4',
+    'svix-id': 'nope',
+  }, WOMPI_BODY);
+  assert.equal(r.status, 200);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].method, 'POST');
+  assert.equal(seen[0].url, '/webhooks/payments/wompi');
+  assert.ok(seen[0].body.equals(WOMPI_BODY));
+  assert.equal(seen[0].headers['content-type'], 'application/json; charset=utf-8');
+  assert.equal(seen[0].headers['x-event-checksum'], 'deadbeef');
+  assert.equal(seen[0].headers['content-length'], String(WOMPI_BODY.length));
+  for (const h of ['authorization', 'cookie', 'x-forwarded-for', 'svix-id']) assert.equal(seen[0].headers[h], undefined, h);
+});
+
+await test('payment webhook: the API’s status and body come back as is (401 bad_signature, 404 off)', async () => {
+  for (const [status, text] of [[401, '{"error":"bad_signature"}'], [404, '{"error":"online_payment_off"}'], [200, '{"ok":true}']]) {
+    upstreamReply = (req, res) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(text); };
+    const r = await request('POST', '/webhooks/payments/wompi', { 'content-type': 'application/json', 'x-event-checksum': 'x' }, '{}');
+    assert.equal(r.status, status);
+    assert.equal(String(r.body), text);
+  }
+  upstreamReply = (req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}'); };
+});
+
+await test('payment webhook: too big → 413, GET → 405, never more than 100 KB; none of those reach the API', async () => {
+  seen.length = 0;
+  assert.ok(appModule.PAYMENT_WEBHOOK_LIMIT <= 100 * 1024);
+  const h = { 'content-type': 'application/json', 'x-event-checksum': 'x' };
+  assert.equal((await request('POST', '/webhooks/payments/wompi', h, 'x'.repeat(5000))).status, 413);
+  assert.equal((await request('POST', '/webhooks/payments/wompi', { ...h, 'transfer-encoding': 'chunked' }, ['x'.repeat(3000), 'x'.repeat(3000)])).status, 413);
+  assert.equal((await request('GET', '/webhooks/payments/wompi')).status, 405);
+  assert.equal((await request('POST', '/webhooks/payments/other', h, '{}')).status, 404);
+  assert.equal((await request('POST', '/webhooks/payments/wompi/', h, '{}')).status, 404);
+  assert.equal(seen.length, 0);
+});
+
+await test('payment webhook: an upstream that is down answers 502 (the gateway retries); the log never carries the body or the headers', async () => {
+  const downConfig = { ...config, companyOsUrl: 'http://127.0.0.1:1' };
+  const downLogs = [];
+  const down = createHoyServer(await createHandler(downConfig, { verifySession: fakeVerify, log: (e) => downLogs.push(e) }));
+  await new Promise((r) => down.listen(0, '127.0.0.1', r));
+  try {
+    const r = await request('POST', '/webhooks/payments/wompi', { 'content-type': 'application/json', 'x-event-checksum': 'SECRETSUM' }, WOMPI_BODY, down);
+    assert.equal(r.status, 502);
+  } finally { await new Promise((r) => down.close(r)); }
+  await request('POST', '/webhooks/payments/wompi', { 'content-type': 'application/json', 'x-event-checksum': 'SECRETSUM' }, WOMPI_BODY);
+  const text = JSON.stringify([...downLogs, ...logs]);
+  assert.ok(downLogs.some((l) => l.event === 'webhook.payments.wompi' && l.status === 502));
+  assert.ok(!text.includes('SECRETSUM') && !text.includes('APPROVED') && !text.includes('amount_in_cents') && !text.includes('r_ñ'));
+});
+
+// ---------------------------------------------------------------------------------------------
 // The real Clerk check (@clerk/backend), networkless with a local key pair
 // ---------------------------------------------------------------------------------------------
 await test('clerk: a valid session token from an authorized origin passes; wrong origin, expired, other key, pending fail', async () => {

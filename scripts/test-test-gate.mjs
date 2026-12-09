@@ -256,6 +256,24 @@ await test('exempt: POST /webhooks/resend reaches the forwarder without a cookie
   assert.equal((await app.call('POST', '/webhooks/resend', {}, '')).status, 400);
 });
 
+await test('exempt: POST /webhooks/payments/wompi reaches the forwarder without a cookie, and only that method and path', async () => {
+  const app = await start();
+  seen.length = 0;
+  const r = await app.call('POST', '/webhooks/payments/wompi', { 'content-type': 'application/json', 'x-event-checksum': 'x' }, '{}');
+  assert.equal(r.status, 200);
+  assert.deepEqual(seen.map((s) => [s.method, s.url]), [['POST', '/webhooks/payments/wompi']]);
+  seen.length = 0;
+  for (const [method, path] of [
+    ['GET', '/webhooks/payments/wompi'], ['HEAD', '/webhooks/payments/wompi'], ['OPTIONS', '/webhooks/payments/wompi'], ['PUT', '/webhooks/payments/wompi'],
+    ['POST', '/webhooks/payments/wompi/'], ['POST', '/webhooks/payments/wompi/x'], ['POST', '/webhooks/payments'], ['POST', '/webhooks/payments/fake'],
+    ['POST', '/webhooks/payments/wompi/../../api/cos/t/hoy-dev/me'], ['POST', '/webhooks/payments/%77ompi'], ['POST', '/Webhooks/payments/wompi'],
+    ['POST', 'http://evil.example/webhooks/payments/wompi'],
+  ]) {
+    assert.equal((await app.call(method, path, { 'x-event-checksum': 'x' }, method === 'POST' ? '{}' : undefined)).status, 401, `${method} ${path}`);
+  }
+  assert.equal(seen.length, 0);
+});
+
 await test('exempt paths are exact: their neighbours, other methods and traversal stay gated', async () => {
   const app = await start();
   seen.length = 0;
