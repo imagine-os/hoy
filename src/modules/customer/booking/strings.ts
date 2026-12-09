@@ -1,7 +1,9 @@
 import type { StringTable } from '../../../i18n/types';
+import { onlineStrings } from './onlineStrings';
 
 /** H-4 — the production booking flows (`customer.srv.*`) and the refusal copy (`customer.refusal.*`, rule C7). */
 export const bookingStrings: StringTable = {
+  ...onlineStrings,
   'customer.history.status.held': { es: 'Cupo guardado, pago pendiente', en: 'Spot held, payment pending' },
 
   // C-04 checkout (production)

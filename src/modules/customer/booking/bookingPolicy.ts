@@ -21,9 +21,11 @@ export interface BookingPolicy {
   holdMinutesTransfer: number;
   /** `hold_minutes_desk`: a single class paid at reception is held this long (J2). */
   holdMinutesDesk: number;
+  /** `hold_minutes_online`: a single class paid online is held this long (Wompi checkout). Display only; the booking's `hold_until` rules. */
+  holdMinutesOnline: number;
 }
 
-export const BOOKING_POLICY_DEFAULTS: BookingPolicy = { rescheduleHours: RESCHEDULE_CUTOFF_HOURS, holdMinutesTransfer: 15, holdMinutesDesk: 60 };
+export const BOOKING_POLICY_DEFAULTS: BookingPolicy = { rescheduleHours: RESCHEDULE_CUTOFF_HOURS, holdMinutesTransfer: 15, holdMinutesDesk: 60, holdMinutesOnline: 15 };
 
 const listeners = new Set<() => void>();
 let current: BookingPolicy = BOOKING_POLICY_DEFAULTS;

@@ -20,6 +20,7 @@ import { cancelOnServer, moveOnServer, useSubmitKey } from '../booking/serverCom
 import { refusalMessage } from '../booking/refusals';
 import { classPhase, holdView, moveDeadline, moveOpen, type ServerBookingRow } from '../booking/serverBooking';
 import { ConsentHoldNotice, useConsentHeld } from '../../identity/ConsentHold';
+import { PayOnlineButton } from './PayOnline';
 
 /** The server's answer, in the customer's language. */
 function Refusal({ error }: { error: unknown }) {
@@ -57,6 +58,7 @@ export function HoldBlock({ booking, joined }: { booking: ServerBookingRow; join
     <div className="stack">
       <Notice tone="info" title={t('customer.srv.hold.pending.title')}>{t(`customer.srv.hold.pending.${view.method}`)}</Notice>
       {view.method === 'transfer' && <Link to={payLink}><Button block>{t('customer.srv.hold.send')}</Button></Link>}
+      {view.method === 'online' && <PayOnlineButton productKey="single" bookingId={booking.id} />}
     </div>
   );
 
@@ -74,6 +76,12 @@ export function HoldBlock({ booking, joined }: { booking: ServerBookingRow; join
         <section className="stack-sm">
           <Link to={payLink}><Button block>{t('customer.srv.hold.send')}</Button></Link>
           <p className="xs muted">{t('customer.srv.hold.keeps')}</p>
+        </section>
+      )}
+      {view.method === 'online' && (
+        <section className="stack-sm">
+          <PayOnlineButton productKey="single" bookingId={booking.id} />
+          <p className="xs muted">{t('customer.online.hold.keeps')}</p>
         </section>
       )}
     </div>

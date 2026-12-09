@@ -8,7 +8,7 @@ import type { ServerBookingRow } from './serverBooking';
  * availability, capacity, overlaps, holds and the move window and refuses with a code (`refusals.ts`).
  * Nothing here reads other people's bookings or re-checks a rule in the browser.
  */
-export interface BookInput { userId: string; sessionId: string; paidWith: 'package' | 'single'; paymentMethod?: 'transfer' | 'desk' | null }
+export interface BookInput { userId: string; sessionId: string; paidWith: 'package' | 'single'; paymentMethod?: 'transfer' | 'desk' | 'online' | null }
 
 function run<T>(data: DataProvider, idempotencyKey: string, write: (tx: DataProvider) => Promise<T>): Promise<T> {
   if (!data.atomic) throw new Error('atomic_adapter_required');

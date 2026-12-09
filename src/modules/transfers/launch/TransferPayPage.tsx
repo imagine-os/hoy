@@ -14,9 +14,11 @@ import { isAffiliateOnly, rowOnDay, type ProductData, type ProductRow } from '..
 import { batch, CosError, myPerson, queryAll, refusalKey, type CosPort } from './cos';
 import { checkReceipt, giftNotes, productSoldAlone, RECEIPT_TYPES, transferOps, uploadReceipt, type BookingRec, type FileRec, type PaymentRec } from './payments';
 import { useAction, useCos, useLoad } from './useCos';
-import { holdView, safeCheckoutReturn, type HoldView, type ServerBookingRow } from '../../customer/booking/serverBooking';
+import { holdMethodOf, holdView, safeCheckoutReturn, type HoldView, type ServerBookingRow } from '../../customer/booking/serverBooking';
 import { useBookingPolicy, type BookingPolicy } from '../../customer/booking/bookingPolicy';
 import { PageHead } from '../../customer/ui';
+import { PayOnlineButton } from '../../customer/pages/PayOnline';
+import { onlineOffered } from '../../customer/booking/onlinePayment';
 import { ConsentHoldNotice, useConsentHeld } from '../../identity/ConsentHold';
 import { consentHoldsPay } from '../../identity/consentHoldRules';
 
@@ -59,7 +61,7 @@ export async function readPay(cos: CosPort, what: string, id: string, today: str
 export function payHold(booking: BookingRec | null, classStartsAt: string | null, policy: BookingPolicy, now = Date.now()): HoldView | null {
   if (!booking) return null;
   const d = booking.data;
-  const row = { status: d.status, payment_method: d.payment_method === 'desk' ? 'desk' : 'transfer', hold_until: d.hold_until ?? null, hold_frozen_at: d.hold_frozen_at ?? null, policy_hold_minutes: d.policy_hold_minutes ?? null } as unknown as ServerBookingRow;
+  const row = { status: d.status, payment_method: holdMethodOf(d.payment_method), hold_until: d.hold_until ?? null, hold_frozen_at: d.hold_frozen_at ?? null, policy_hold_minutes: d.policy_hold_minutes ?? null } as unknown as ServerBookingRow;
   return holdView(row, classStartsAt ?? '', policy, now);
 }
 
@@ -125,6 +127,19 @@ function PayBody({ what, id }: { what: string; id: string }) {
   const at = (iso: string | null) => (iso ? formatTime(iso, lang) : '');
   const ins = pay.view?.values;
 
+  // A place held to be paid online has no receipt to send: the page offers the gateway (the booking's own hold, `payment_method: online`).
+  if (v.booking && holdMethodOf(v.booking.data.payment_method) === 'online') return <>
+    <Card>
+      <div className="stack-sm">
+        <span>{product.data.name}</span>
+        <strong data-testid="amount-due">{t('payLaunch.pay.amount')}: {formatCOP(product.data.price, lang)}</strong>
+      </div>
+    </Card>
+    {hold?.phase === 'expired' && <Notice tone="warn" title={t('customer.srv.hold.expired.title')}>{t('customer.srv.hold.expired.body')}</Notice>}
+    {hold && hold.phase !== 'expired' && hold.until && <Notice tone="warn">{t('customer.online.pay.holdNote', { time: at(hold.until) })}</Notice>}
+    {hold?.phase !== 'expired' && <PayOnlineButton productKey="single" bookingId={v.booking.id} />}
+  </>;
+
   const send = () => action.run(async (key) => {
     if (!cos) throw new CosError('disconnected');
     if (!file) return;
@@ -154,6 +169,8 @@ function PayBody({ what, id }: { what: string; id: string }) {
     {v.classStartsAt && (hold?.phase === 'not_started' || hold?.phase === 'until_class') && <Notice tone="info" title={t(`customer.srv.hold.${hold.phase}.title`, { time: at(hold.until) })}>
       {t(`customer.srv.hold.${hold.phase}.${hold.method}`, { min: hold.minutes, start: at(hold.clockStartsAt), time: at(hold.until), class: at(v.classStartsAt) })}
     </Notice>}
+    {/* A pack or the trial (a product with no class held) can be paid online too; transfer and reception stay below. */}
+    {!v.booking && onlineOffered(product) && <PayOnlineButton productKey={product.data.key} />}
     {pay.status === 'ready' && ins && pay.view?.status !== 'empty' ? <Card>
       <div className="stack-sm" data-testid="bank-details">
         {ins.bankName && ins.accountNumber && <span>{t('payLaunch.pay.bank', { bank: ins.bankName, type: t(`payLaunch.pay.accountType.${ins.accountType ?? 'savings'}`), number: ins.accountNumber, holder: ins.accountHolder ?? '' })}</span>}
