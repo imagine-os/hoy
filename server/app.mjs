@@ -12,6 +12,9 @@
 //   /private-docs/*      the Hub's docs and source documents, for a signed-in super admin only (docsGate.mjs);
 //   POST /webhooks/resend Resend's delivery webhook, forwarded byte for byte to the API, which checks
 //                        the signature;
+//   POST /webhooks/payments/wompi  the payment gateway's notification, forwarded byte for byte (raw body, content-type and
+//                        x-event-checksum) to the API's /webhooks/payments/wompi, which checks the signature and asks
+//                        the gateway; its answer comes back as is. Never logs the body or the headers;
 //   the public website   real Spanish paths (/, /nosotros, /clases/<slug>, …; seo.mjs, lane H-SEO): index.html with
 //                        each page's tags and JSON-LD; sitemap.xml, robots.txt; old /site/<x> → 301; www → apex 301;
 //   /coming-soon         a redirect to the same route after the `#`, so an address typed without it still arrives;
@@ -61,6 +64,12 @@ const PROXY_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'])
 const FORWARD_REQUEST_HEADERS = ['accept', 'accept-language', 'content-type', 'content-length', 'idempotency-key', 'if-match', 'if-none-match'];
 /** The webhook's signature headers (Svix) plus what describes the body. */
 const WEBHOOK_HEADERS = ['content-type', 'content-length', 'svix-id', 'svix-timestamp', 'svix-signature', 'user-agent'];
+/** The payment gateway notification's headers: what describes the body, and the gateway's checksum. Nothing else is forwarded. */
+const PAYMENT_WEBHOOK_HEADERS = ['content-type', 'content-length', 'x-event-checksum', 'user-agent'];
+/** A gateway notification is a small JSON event: anything bigger than this is refused (and never more than WEBHOOK_BODY_LIMIT_BYTES). */
+export const PAYMENT_WEBHOOK_LIMIT = 100 * 1024;
+/** The API answers a notification at once (it only checks the signature, then asks the gateway); a slow upstream is cut after this. */
+const PAYMENT_WEBHOOK_UPSTREAM_MS = 15_000;
 /** Upstream response headers that never reach the browser. */
 const DROP_RESPONSE_HEADERS = new Set([
   'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade',
@@ -135,6 +144,11 @@ export async function createHandler(config, deps) {
       if (rawPath === '/webhooks/resend') {
         await webhook(req, res, config);
         return log({ event: 'webhook.resend', status: res.statusCode, ms: Date.now() - started });
+      }
+      if (rawPath === '/webhooks/payments/wompi') {
+        // The body and the headers carry the payer's data and the signature: only the outcome is logged.
+        await paymentWebhook(req, res, config);
+        return log({ event: 'webhook.payments.wompi', status: res.statusCode, ms: Date.now() - started });
       }
       if (rawPath === '/api/cos' || rawPath.startsWith('/api/cos/')) {
         const route = await proxy(req, res, config, deps, rawPath.slice('/api/cos'.length), rawQuery);
@@ -845,6 +859,24 @@ async function webhook(req, res, config) {
   if (!headers['svix-id'] || !headers['svix-timestamp'] || !headers['svix-signature']) return sendError(res, 400, 'missing_signature');
   headers['content-length'] = String(body.length);
   return forward(res, config, { method: 'POST', path: '/webhooks/messaging/resend', headers, body, limit: config.webhookBodyLimit });
+}
+
+/**
+ * POST /webhooks/payments/wompi → Company OS /webhooks/payments/wompi. The raw body is what the gateway signed, so it is
+ * forwarded as the bytes that arrived, with the content type and the checksum header as they came. Company OS's status and
+ * body go back to the gateway (it retries on anything but 200). No session: the signature is the proof, checked there.
+ */
+async function paymentWebhook(req, res, config) {
+  if (req.method !== 'POST') return sendError(res, 405, 'method_not_allowed');
+  const limit = Math.min(config.webhookBodyLimit, PAYMENT_WEBHOOK_LIMIT);
+  const declared = Number(header(req.headers['content-length']) ?? 0);
+  if (declared > limit) return sendError(res, 413, 'payload_too_large');
+  const body = await readBody(req, limit, WEBHOOK_READ_MS);
+  if (body === 'too_large') return sendError(res, 413, 'payload_too_large');
+  if (body === 'too_slow') return sendError(res, 408, 'request_timeout');
+  const headers = pick(req.headers, PAYMENT_WEBHOOK_HEADERS);
+  headers['content-length'] = String(body.length);
+  return forward(res, { ...config, upstreamTimeoutMs: Math.min(config.upstreamTimeoutMs, PAYMENT_WEBHOOK_UPSTREAM_MS) }, { method: 'POST', path: '/webhooks/payments/wompi', headers, body, limit });
 }
 
 /** Resend's payloads are small and sent in one go: a body still arriving after this is refused. */

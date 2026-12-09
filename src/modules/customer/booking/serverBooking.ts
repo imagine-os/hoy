@@ -9,7 +9,7 @@ import type { BookingPolicy } from './bookingPolicy';
 export interface ServerBookingRow extends BaseRow, Pick<BookingRow, 'user_id' | 'session_id' | 'paid_with' | 'ledger_id' | 'payment_id' | 'checked_in_at' | 'cancelled_at' | 'rated'> {
   status: BookingRow['status'] | 'held';
   mat_number?: number | null;
-  payment_method?: 'transfer' | 'desk' | null;
+  payment_method?: 'transfer' | 'desk' | 'online' | null;
   hold_until?: string | null;
   hold_frozen_at?: string | null;
   hold_left_minutes?: number | null;
@@ -35,13 +35,19 @@ export const holdsPlace = (b: Pick<ServerBookingRow, 'status' | 'hold_until' | '
  * - `expired`: the hold has run out; the server releases it on its next pass.
  */
 /** `pending` (review r2): held with no readable `hold_until`: still pending (as `awaitingRelease`), with no time to show. */
+/** How a held place is paid. Anything but `desk` and `online` reads as a transfer (the older holds, and a method this build doesn't know). */
+export type HoldMethod = 'transfer' | 'desk' | 'online';
+export const holdMethodOf = (paymentMethod: string | null | undefined): HoldMethod => (paymentMethod === 'desk' || paymentMethod === 'online' ? paymentMethod : 'transfer');
+export const holdMinutesFor = (method: HoldMethod, policy: BookingPolicy): number =>
+  method === 'desk' ? policy.holdMinutesDesk : method === 'online' ? policy.holdMinutesOnline : policy.holdMinutesTransfer;
+
 export type HoldPhase = 'waiting_reception' | 'not_started' | 'until_class' | 'running' | 'pending' | 'expired';
-export interface HoldView { phase: HoldPhase; until: string | null; clockStartsAt: string | null; minutes: number; method: 'transfer' | 'desk' }
+export interface HoldView { phase: HoldPhase; until: string | null; clockStartsAt: string | null; minutes: number; method: HoldMethod }
 
 export function holdView(booking: ServerBookingRow, classStartsAt: string, policy: BookingPolicy, now = Date.now()): HoldView | null {
   if (booking.status !== 'held') return null;
-  const method = booking.payment_method === 'desk' ? 'desk' : 'transfer';
-  const minutes = booking.policy_hold_minutes ?? (method === 'desk' ? policy.holdMinutesDesk : policy.holdMinutesTransfer);
+  const method = holdMethodOf(booking.payment_method);
+  const minutes = booking.policy_hold_minutes ?? holdMinutesFor(method, policy);
   if (booking.hold_frozen_at) return { phase: 'waiting_reception', until: null, clockStartsAt: null, minutes, method };
   const until = Date.parse(booking.hold_until ?? '');
   // No or unreadable hold_until: pending, never expired (the same reading as awaitingRelease and serverPaymentStatus).

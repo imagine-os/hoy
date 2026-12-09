@@ -13,7 +13,8 @@
 //   server (the deploy's smoke check proves the edge overwrites it), and for IPv6 its /64, since one customer holds a whole
 //   /64. In memory, since test runs one instance.
 // - Exempt, exactly: /health, any method (Railway; the route itself answers only GET and HEAD), and POST /webhooks/resend
-//   (Resend has no cookie; the API checks its signature).
+//   (Resend has no cookie; the API checks its signature), and POST /webhooks/payments/wompi (the payment gateway has no
+//   cookie either; Company OS checks the signature and asks the gateway before it records anything).
 //   Hoy's emails only link to the site and load no image from it, so unlike Between Gigs no image path is exempt.
 // - Every answer while it is on says noindex.
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
@@ -186,6 +187,7 @@ export function createTestGate(settings, { now = Date.now, readBody, closeIfUnre
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     if (path === '/health') return false;
     if (path === '/webhooks/resend' && req.method === 'POST') return false;
+    if (path === '/webhooks/payments/wompi' && req.method === 'POST') return false;
     if (!secret) return sendText(req, res, 503, 'This test site is not configured yet.');
     if (path === GATE_PATH && req.method === 'POST') return submit(req, res);
     if (validCookie(req)) {

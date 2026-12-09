@@ -1,5 +1,5 @@
 import { publicBookingClosed } from '../../../data/publicBookingCutoff';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useI18n } from '../../../i18n/I18nProvider';
 import { useSession } from '../../../auth/SessionProvider';
@@ -14,9 +14,11 @@ import { Skeleton } from '../../../components/atom/Skeleton/Skeleton';
 import { useEntitlements, useMyBookings, useNow, useSessionJoined } from '../hooks';
 import { PageHead, roomName, teacherName, toneOf } from '../ui';
 import { useBookingPolicy } from '../booking/bookingPolicy';
-import { bookOnServer, useSubmitKey } from '../booking/serverCommands';
+import { bookOnServer, cancelOnServer, useSubmitKey } from '../booking/serverCommands';
+import { onlineErrorCopy, useOnlineAvailable } from '../booking/onlinePayment';
+import { useOnlineCheckout } from '../booking/useOnlineCheckout';
 import { refusalCode, refusalMessage } from '../booking/refusals';
-import { classPhase, holdsPlace, purchaseReturnLink, type ServerBookingRow } from '../booking/serverBooking';
+import { classPhase, holdMethodOf, holdMinutesFor, holdsPlace, purchaseReturnLink, type ServerBookingRow } from '../booking/serverBooking';
 import { audienceVisible, trialOffered } from '../offers';
 import { useAffiliate } from '../useAffiliate';
 import { ConsentHoldNotice, useConsentHeld } from '../../identity/ConsentHold';
@@ -53,10 +55,15 @@ export function ServerCheckoutPage() {
   const { rows: mine } = useMyBookings();
   const now = useNow(15_000);
   const [choice, setChoice] = useState<Choice | null>(() => initialChoice(params.get('pass')));
-  const [method, setMethod] = useState<'transfer' | 'desk'>('transfer');
+  const [method, setMethod] = useState<'transfer' | 'desk' | 'online'>('transfer');
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
+  // Pay online: offered until Company OS says it is off in this session; the server still decides every time.
+  const onlineAvailable = useOnlineAvailable();
+  const online = useOnlineCheckout();
+  // The server said online payment is off: the choice goes back to the transfer.
+  useEffect(() => { if (!onlineAvailable) setMethod((m) => (m === 'online' ? 'transfer' : m)); }, [onlineAvailable]);
   const affiliate = useAffiliate();
   // C-01d: while the consent waits ("Continue for now"), no new booking or purchase starts here.
   const consentHeld = useConsentHeld();
@@ -96,7 +103,9 @@ export function ServerCheckoutPage() {
   const phase = classPhase(s, now);
   const existing = (mine as unknown as ServerBookingRow[]).find((b) => b.session_id === s.id && holdsPlace(b, now));
   const buyFirst = !!kind && BUY_FIRST.includes(kind);
-  const holdMinutes = method === 'desk' ? policy.holdMinutesDesk : policy.holdMinutesTransfer;
+  const holdMinutes = holdMinutesFor(method, policy);
+  // An online hold of this customer's that is still to be paid (a lost answer after booking): paying resumes it, never books twice.
+  const resumable = existing && holdMethodOf(existing.payment_method) === 'online' && existing.status === 'held' ? existing : null;
 
   if (s.status === 'scheduled' && Date.parse(s.starts_at) > now && publicBookingClosed(s.starts_at)) return (
     <div className="container page cust-page">
@@ -109,6 +118,18 @@ export function ServerCheckoutPage() {
   const confirm = async () => {
     if (inFlight.current || !kind || consentHeld || publicBookingClosed(s.starts_at)) return;
     if (buyFirst) { nav(purchaseReturnLink(kind, s.id)); return; }
+    if (kind === 'single' && method === 'online') {
+      setError(null);
+      return void online.go({
+        productKey: 'single',
+        bookingId: resumable?.id ?? null,
+        makeBooking: async () => {
+          try { const b = await bookOnServer(data, { userId: user.id, sessionId: s.id, paidWith: 'single', paymentMethod: 'online' }, submitKey.take()); submitKey.settle(); return b.id; }
+          catch (e) { submitKey.settle(e); throw e; }
+        },
+        releaseBooking: (id) => cancelOnServer(data, { bookingId: id }, crypto.randomUUID()),
+      });
+    }
     inFlight.current = true; setBusy(true); setError(null);
     try {
       const booking = await bookOnServer(data, { userId: user.id, sessionId: s.id, paidWith: kind === 'package' ? 'package' : 'single', paymentMethod: kind === 'single' ? method : null }, submitKey.take());
@@ -120,8 +141,8 @@ export function ServerCheckoutPage() {
     } finally { inFlight.current = false; setBusy(false); }
   };
 
-  const refusal = error ? refusalMessage(error) : null;
-  const code = error ? refusalCode(error) : null;
+  const refusal = error ? refusalMessage(error) : online.error ? onlineErrorCopy(online.error) : null;
+  const code = error ? refusalCode(error) : online.error ? refusalCode(online.error) : null;
   const closed = phase !== 'open' && phase !== 'full';
 
   return (
@@ -129,7 +150,7 @@ export function ServerCheckoutPage() {
       <PageHead back={`/app/class/${s.id}`} title={t('customer.checkout.title')} />
       <ConsentHoldNotice />
       <ClassCard title={s.title} teacher={teacherName(joined)} room={roomName(joined)} startsAt={s.starts_at} endsAt={s.ends_at} tone={toneOf(joined)} booked={s.booked_count} capacity={s.capacity} level={s.level} />
-      {existing && <Notice tone="info" action={<Button size="sm" variant="secondary" onClick={() => nav(`/app/booking/${existing.id}`)}>{t('customer.class.viewBooking')}</Button>}>{t('customer.home.booked')}</Notice>}
+      {existing && !(kind === 'single' && method === 'online' && resumable) && <Notice tone="info" action={<Button size="sm" variant="secondary" onClick={() => nav(`/app/booking/${existing.id}`)}>{t('customer.class.viewBooking')}</Button>}>{t('customer.home.booked')}</Notice>}
       {closed && <Notice tone="warn">{t(`customer.srv.phase.${phase}`)}</Notice>}
 
       <section className="stack-sm">
@@ -154,10 +175,10 @@ export function ServerCheckoutPage() {
         <section className="stack-sm">
           <h2 className="cust-h2">{t('customer.checkout.method')}</h2>
           <div className="row wrap" role="radiogroup" aria-label={t('customer.checkout.method')}>
-            {(['transfer', 'desk'] as const).map((m) => <button key={m} type="button" role="radio" aria-checked={method === m} className={`cust-method ${method === m ? 'is-active' : ''}`} onClick={() => setMethod(m)}>{t(`customer.srv.method.${m}`)}</button>)}
+            {([...(onlineAvailable ? ['online' as const] : []), 'transfer', 'desk'] as const).map((m) => <button key={m} type="button" role="radio" aria-checked={method === m} className={`cust-method ${method === m ? 'is-active' : ''}`} onClick={() => { setMethod(m); online.clear(); }}>{t(`customer.srv.method.${m}`)}</button>)}
           </div>
           <Notice tone="info" title={t('customer.srv.hold.explain.title', { min: holdMinutes })}>
-            {t(method === 'desk' ? 'customer.srv.hold.explain.desk' : 'customer.srv.hold.explain.transfer', { min: holdMinutes, time: formatTime(s.starts_at, lang) })}
+            {t(`customer.srv.hold.explain.${method}`, { min: holdMinutes, time: formatTime(s.starts_at, lang) })}
           </Notice>
         </section>
       )}
@@ -169,7 +190,7 @@ export function ServerCheckoutPage() {
             {t(refusal.key, refusal.vars)}
           </Notice>
         )}
-        <Button block size="lg" loading={busy} disabled={consentHeld || busy || closed || !!existing || !kind} onClick={() => void confirm()}>
+        <Button block size="lg" loading={busy || online.busy} disabled={consentHeld || busy || online.busy || closed || (!!existing && !(kind === 'single' && method === 'online' && !!resumable)) || !kind} onClick={() => void confirm()}>
           {buyFirst ? t('customer.srv.buyFirst.cta') : kind === 'single' ? t(`customer.srv.cta.${method}`) : t('customer.checkout.confirm')}
         </Button>
         {!kind && <p className="xs muted" style={{ textAlign: 'center' }}>{t('customer.srv.pay.pick')}</p>}

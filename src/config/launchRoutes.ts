@@ -33,7 +33,7 @@ export const LAUNCH_ROUTES: readonly string[] = [
   // The group pass (ADR 0045): the member's passes and the join page the code's link opens.
   '/app/group-passes', '/app/pass/:code',
   // Payment by transfer, the "Nota de compra" and a gift voucher (PG, BO-01)
-  '/app/pay/:what/:id', '/app/receipts', '/app/receipts/:paymentId', '/app/gift-voucher',
+  '/app/pay/:what/:id', '/app/pay/return', '/app/receipts', '/app/receipts/:paymentId', '/app/gift-voucher',
   // Front desk (Role Matrix: home, check-in, pending payments, register and charge, inbox; S-11 expense entry).
   // `/staff/rooms` (S-05) is out for launch (owner decision, final review round 2): `space_bookings` has no Company OS adapter.
   '/staff', '/staff/checkin', '/staff/register', '/staff/expense', '/staff/inbox/*', '/staff/transfers/*', '/staff/vouchers/*', '/staff/receipts/:paymentId',

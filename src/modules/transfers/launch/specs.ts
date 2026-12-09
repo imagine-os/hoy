@@ -17,6 +17,14 @@ export const transferPaySpec = defineSpec({
   logic: ['PG-01: amount = the product row in force today; the customer types it in their bank app.', 'PG-02: PNG/JPG up to 10 MB, checked by type, size and first bytes; pending payment first (one keyed batch), then files upload + confirm. A retry after the payment exists only re-sends the image.', 'Bookings 1.4.0 freezes the hold while the payment is pending.'],
   integrations: ['Company OS payments, files; Settings AD-05 for bank details'], states: ['loading', 'error', 'not found', 'private class', 'affiliate unverified', 'already pending', 'sending', 'partial (payment saved, image missing)', 'sent'],
 });
+export const payReturnSpec = defineSpec({
+  code: 'C-45', name: { es: 'Volver del pago en línea', en: 'Back from online payment' },
+  purpose: { es: 'Mostrar si el pago en línea se confirmó, sigue en proceso, falló o necesita revisión del estudio.', en: 'Show whether the online payment was confirmed, is still processing, failed or needs the studio’s review.' },
+  roles: ['customer'], layout: ['Status message', 'Next action'],
+  data: ['payments', 'bookings'],
+  logic: ['The page only reads Company OS (GET /payments/online/checkouts/:reference) every 3 s for about 2 minutes; it never decides a payment.', 'The reference comes from the return link, else from the tab’s sessionStorage kept before leaving; the gateway’s own query is ignored.', 'States: confirmed, waiting, failed (or expired), attention (the studio has the money and will contact the customer), still confirming after 2 minutes, not found.'],
+  integrations: ['Company OS online payments (gateway-neutral), HOY server webhook forwarder'], states: ['waiting', 'still confirming', 'confirmed', 'failed', 'attention', 'not found'],
+});
 export const paymentsReportSpec = defineSpec({
   code: 'M-21', name: { es: 'Reporte de pagos confirmados', en: 'Confirmed payments report' },
   purpose: { es: 'Descargar los pagos confirmados por rango de fechas en CSV.', en: 'Download confirmed payments by date range as CSV.' },
