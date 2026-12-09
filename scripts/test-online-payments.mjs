@@ -117,8 +117,11 @@ export { payHold } from './src/modules/transfers/launch/TransferPayPage';`, reso
   });
 
   await test('a hold made for a checkout that cannot start is released; a lost answer keeps it (the booking page can retry)', () => {
-    for (const c of ['online_payment_off', 'trial_used', 'product_inactive', 'audience_not_allowed', 'product_not_online', 'person_required']) assert.equal(O.releasesHold(refused(c)), true, c);
-    for (const c of ['hold_expired', 'network_error', 'checkout_unavailable']) assert.equal(O.releasesHold(refused(c)), false, c);
+    for (const c of ['online_payment_off', 'trial_used', 'product_inactive', 'audience_not_allowed', 'product_not_online', 'person_required', 'not_an_online_hold', 'product_not_for_booking', 'invalid_amount', 'forbidden', 'validation', 'some_new_4xx_code']) assert.equal(O.releasesHold(refused(c)), true, c);
+    for (const c of ['hold_expired', 'network_error', 'checkout_unavailable', 'service_unavailable']) assert.equal(O.releasesHold(refused(c, c === 'checkout_unavailable' ? 502 : 0)), false, c);
+    assert.equal(O.releasesHold(refused('upstream_failed', 503)), false, '5xx keeps the hold');
+    assert.equal(O.releasesHold(Object.assign(refused('x'), { ambiguous: true })), false, 'ambiguous keeps the hold');
+    for (const c of ['not_an_online_hold', 'product_not_for_booking', 'invalid_amount', 'forbidden', 'validation']) assert.ok(es(O.onlineErrorCopy(refused(c)).key) && en(O.onlineErrorCopy(refused(c)).key), c);
   });
 
   // --- the reference across the redirect
@@ -170,6 +173,15 @@ export { payHold } from './src/modules/transfers/launch/TransferPayPage';`, reso
     assert.equal(O.returnView({ state: 'open' }, 6000, refused('network_error', 0)), 'waiting');
   });
 
+  await test('return page: a refusal that will not change (403, 401) stops with "still confirming"; no session is not an endless spinner', () => {
+    assert.equal(O.returnView(null, 3000, refused('forbidden', 403)), 'still_confirming');
+    assert.equal(O.returnView(null, 3000, refused('unauthorized', 401)), 'still_confirming');
+    assert.equal(O.returnView(null, 3000, refused('not_found', 404)), 'not_found');
+    // no connection object at all: waits, then gives up like any other silence
+    assert.equal(O.returnView(null, 3000, Object.assign(new Error('disconnected'), { code: 'disconnected' })), 'waiting');
+    assert.equal(O.returnView(null, O.GIVE_UP_MS, Object.assign(new Error('disconnected'), { code: 'disconnected' })), 'still_confirming');
+  });
+
   await test('the return page copy exists in ES and EN for every state', () => {
     for (const k of ['waiting', 'still', 'confirmed', 'failed', 'expired', 'attention', 'notFound']) for (const part of ['title', 'body']) {
       const key = `customer.online.return.${k}.${part}`;
@@ -215,6 +227,21 @@ export { payHold } from './src/modules/transfers/launch/TransferPayPage';`, reso
     for (const k of ['customer.srv.hold.running.online', 'customer.srv.hold.not_started.online', 'customer.srv.hold.until_class.online', 'customer.srv.hold.pending.online',
       'customer.srv.hold.explain.online', 'customer.srv.method.online', 'customer.srv.cta.online', 'customer.online.cta', 'customer.online.how', 'customer.online.pay.holdNote']) assert.ok(es(k) && en(k), k);
     assert.match(es('customer.srv.hold.running.online'), /en línea/);
+  });
+  // The hook and the page are React; their rules are pinned in the source (no browser here).
+  const { readFile } = await import('node:fs/promises');
+  const hook = await readFile('src/modules/customer/booking/useOnlineCheckout.ts', 'utf8');
+  const page = await readFile('src/modules/customer/pages/PayReturnPage.tsx', 'utf8');
+  await test('the checkout hook resumes the hold it made (never books twice) and resets on pageshow persisted', () => {
+    assert.match(hook, /input\.bookingId \?\? created\.current/);
+    assert.match(hook, /created\.current = bookingId/);
+    assert.match(hook, /'pageshow'/);
+    assert.match(hook, /e\.persisted/);
+  });
+  await test('the return page uses the kept booking only for the kept reference, reads the clean link reference first, and runs without a connection', () => {
+    assert.match(page, /kept\.reference === reference/);
+    assert.match(page, /cleanReference\(params\.get\('ref'\)\) \?\? referenceFromLocation/);
+    assert.doesNotMatch(page, /if \(!cos \|\| !reference\) return/);
   });
 } finally {
   await rm(dir, { recursive: true, force: true });

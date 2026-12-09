@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { CosError, errorCode, type CosPort } from '../../transfers/launch/cos';
-import { BOOKING_REFUSALS } from './refusals';
+import { BOOKING_REFUSALS, refusalCode } from './refusals';
 import { isAffiliateOnly, rowOnDay, type ProductRow } from '../../products/launch/productMaster';
 
 /**
@@ -83,7 +83,7 @@ export async function checkoutStatus(cos: CosPort, reference: string): Promise<C
 // ---------------------------------------------------------------------------------------------
 
 export const ONLINE_REFUSALS = [
-  'online_payment_off', 'hold_expired', 'not_an_online_hold', 'trial_used', 'product_inactive', 'audience_not_allowed', 'product_not_online', 'person_required',
+  'online_payment_off', 'hold_expired', 'not_an_online_hold', 'product_not_for_booking', 'invalid_amount', 'forbidden', 'validation', 'trial_used', 'product_inactive', 'audience_not_allowed', 'product_not_online', 'person_required',
 ] as const;
 
 /**
@@ -102,8 +102,15 @@ export function onlineErrorCopy(error: unknown): { key: string; vars: { code: st
 
 /** The refusals after which online payment is not possible at all here: the button is hidden for the session. */
 export const isOnlineOff = (error: unknown): boolean => errorCode(error) === 'online_payment_off';
-/** Refusals that say the held place or the product is gone: the hold we made (if any) is released. */
-export const releasesHold = (error: unknown): boolean => ['online_payment_off', 'trial_used', 'product_inactive', 'audience_not_allowed', 'product_not_online', 'person_required'].includes(errorCode(error));
+/**
+ * After a firm refusal (a 4xx with a code) a hold made a moment ago is let go; `hold_expired` is the exception (it is already
+ * gone). A failure that may or may not have landed (no answer, ambiguous, 5xx, `checkout_unavailable`) keeps it, so a retry
+ * resumes the same hold.
+ */
+export const releasesHold = (error: unknown): boolean => {
+  const code = refusalCode(error);
+  return code !== null && code !== 'hold_expired';
+};
 
 // ---------------------------------------------------------------------------------------------
 // "Online payment is off here": remembered for the session, so the button is not offered again
@@ -191,6 +198,9 @@ export function returnView(status: Pick<CheckoutStatus, 'state'> | null, elapsed
   }
   // Not the customer's checkout, or no such reference: said once, never retried.
   if (error && (errorCode(error) === 'not_found' || (error as { status?: number }).status === 404)) return 'not_found';
+  // A refusal that will not change (signed out, another account: 403, 401) is not waited out.
+  const st = (error as { status?: number } | null)?.status;
+  if (typeof st === 'number' && st >= 400 && st < 500) return 'still_confirming';
   // No answer yet (first read, or the network blipped): keep waiting until the time is up.
   return elapsedMs >= GIVE_UP_MS ? 'still_confirming' : 'waiting';
 }

@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useI18n } from '../../../i18n/I18nProvider';
 import { Button } from '../../../components/atom/Button/Button';
 import { EmptyState } from '../../../components/molecule/EmptyState/EmptyState';
 import { useCos } from '../../transfers/launch/useCos';
 import { PageHead } from '../ui';
-import { checkoutStatus, forgetCheckout, keepPolling, POLL_MS, recalledCheckout, referenceFromLocation, returnReference, returnView, type CheckoutStatus } from '../booking/onlinePayment';
+import { checkoutStatus, forgetCheckout, keepPolling, POLL_MS, cleanReference, recalledCheckout, referenceFromLocation, returnReference, returnView, type CheckoutStatus } from '../booking/onlinePayment';
 
 /**
  * Where the gateway sends the customer back (`#/app/pay/return?ref=<reference>`). The page only asks Company OS what the
@@ -17,22 +17,24 @@ export function PayReturnPage() {
   const { t } = useI18n();
   const cos = useCos();
   const [params] = useSearchParams();
-  const link = params.get('ref') ?? referenceFromLocation(window.location.search, window.location.hash);
+  const link = cleanReference(params.get('ref')) ?? referenceFromLocation(window.location.search, window.location.hash);
   const reference = useMemo(() => returnReference(link), [link]);
   const [status, setStatus] = useState<CheckoutStatus | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [elapsed, setElapsed] = useState(0);
-  const bookingId = useRef<string | null>(recalledCheckout()?.bookingId ?? null);
+  // The kept booking belongs to the kept reference only.
+  const kept = useMemo(() => recalledCheckout(), []);
+  const keptBooking = kept && kept.reference === reference ? kept.bookingId : null;
 
   useEffect(() => {
-    if (!cos || !reference) return;
+    if (!reference) return;
     let stop = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let last: CheckoutStatus | null = null;
     let lastError: unknown = null;
     const started = Date.now();
     const tick = async () => {
-      try { last = await checkoutStatus(cos, reference); lastError = null; if (!stop) { setStatus(last); setError(null); } }
+      try { if (!cos) throw Object.assign(new Error('disconnected'), { code: 'disconnected' }); last = await checkoutStatus(cos, reference); lastError = null; if (!stop) { setStatus(last); setError(null); } }
       catch (e) { lastError = e; if (!stop) setError(e); }
       const ms = Date.now() - started;
       if (stop) return;
@@ -45,7 +47,7 @@ export function PayReturnPage() {
   }, [cos, reference]);
 
   const view = reference ? returnView(status, elapsed, error) : 'not_found';
-  const booking = status?.booking?.id ?? bookingId.current;
+  const booking = status?.booking?.id ?? keptBooking;
   const head = <PageHead back="/app" title={t('customer.online.return.title')} />;
 
   const home = <Link to="/app"><Button variant="secondary">{t('customer.online.return.home')}</Button></Link>;
