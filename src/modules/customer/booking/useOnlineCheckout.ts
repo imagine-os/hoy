@@ -3,7 +3,7 @@ import { dateKey } from '../../../i18n/format';
 import { CosError } from '../../transfers/launch/cos';
 import { useCos } from '../../transfers/launch/useCos';
 import { refusalCode } from './refusals';
-import { isOnlineOff, markOnlineOff, onlineOffered, productRecord, releasesHold, rememberCheckout, startCheckout } from './onlinePayment';
+import { onlinePaymentsEnabled, isOnlineOff, markOnlineOff, onlineOffered, productRecord, releasesHold, rememberCheckout, startCheckout } from './onlinePayment';
 
 export interface OnlineCheckoutInput {
   /** The product key on sale today (`single`, a pack's key, `trial`); its record id goes to Company OS. */
@@ -43,6 +43,8 @@ export function useOnlineCheckout() {
     let made = false;
     try {
       if (!cos) throw new CosError('disconnected');
+      // Dormant deployment: nothing is booked and nothing is asked of Company OS.
+      if (!(await onlinePaymentsEnabled())) throw new CosError('online_payment_off', 404);
       const product = await productRecord(cos, input.productKey, dateKey());
       if (!product) throw new CosError('product_inactive');
       if (!onlineOffered(product)) throw new CosError('product_not_online');

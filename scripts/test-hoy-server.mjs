@@ -216,6 +216,19 @@ await test('/health answers ok with the release it runs', async () => {
   assert.equal(r.headers['cache-control'], 'no-store');
 });
 
+await test('online payments switch: /app-config.json carries onlinePayments only for the exact string "true"; unset, empty, TRUE, 1, yes stay dormant', async () => {
+  const env = { COMPANY_OS_URL: 'http://127.0.0.1:1', COMPANY_OS_TENANT: 'hoy-dev', CLERK_SECRET_KEY: 'sk_test_example', CLERK_PUBLISHABLE_KEY: 'pk_test_ZXhhbXBsZS5jbGVyay5hY2NvdW50cy5kZXYk', HOY_ENV: 'local', DIST_DIR: dist };
+  const served = async (extra) => {
+    const s = createHoyServer(await createHandler(loadConfig({ ...env, ...extra }), { verifySession: fakeVerify, log: () => {} }));
+    await new Promise((r) => s.listen(0, '127.0.0.1', r));
+    try { return JSON.parse((await request('GET', '/app-config.json', {}, undefined, s)).body.toString()); } finally { await new Promise((r) => s.close(r)); }
+  };
+  assert.equal(loadConfig(env).onlinePayments, false);
+  assert.equal('onlinePayments' in await served({}), false, 'unset: the answer is today\'s, without the key');
+  for (const v of ['', 'false', 'TRUE', 'True', '1', 'yes', ' true', 'true ']) assert.equal('onlinePayments' in await served({ ONLINE_PAYMENTS_ENABLED: v }), false, JSON.stringify(v));
+  assert.equal((await served({ ONLINE_PAYMENTS_ENABLED: 'true' })).onlinePayments, true);
+});
+
 await test('/app-config.json exposes only public settings (no secret key)', async () => {
   const r = await request('GET', '/app-config.json');
   const body = JSON.parse(r.body);

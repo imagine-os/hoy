@@ -36,6 +36,7 @@ sent on is Railway's `X-Real-IP`. Answers are always `Cache-Control: private, no
 | `CLERK_SECRET_KEY` | workflow, from GitHub secret (`sk_test_…`, development instance) | workflow (`sk_live_…`) |
 | `CLERK_PUBLISHABLE_KEY` | workflow, from GitHub var (`pk_test_…`) | workflow (`pk_live_…`) |
 | `META_PIXEL_ID` | by hand in Railway: unset, or the ads team's **test** Pixel (kept across deploys) | by hand in Railway when the owner switches tracking on: the live Pixel. A value that is not digits stops the server from starting |
+| `ONLINE_PAYMENTS_ENABLED` | by hand in Railway (optional, kept across deploys): `true` offers "Pagar en línea" to customers; unset = dormant. Needs Company OS online payments set up on the same environment | by hand in Railway, only on the owner's go-ahead; unset = customers see exactly what they saw before. The webhook forwarder is always on either way |
 | `APP_URL` | workflow, from GitHub var (`https://test.<domain>`, the custom domain on the service) | workflow, from GitHub var (`https://<domain>`) |
 | `TEST_GATE_PASSPHRASE` | workflow, from GitHub secret (at least 12 characters): the passphrase gate | never: the deploy refuses it and the server ignores it |
 | `COOKIE_SIGNING_SECRET` | workflow, from GitHub secret (at least 32 characters): signs the gate's cookie; a passphrase without it answers 503 | not used |

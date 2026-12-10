@@ -108,6 +108,7 @@ check('the deploy gate (deploy-test checks job) runs this check', readFileSync('
   const stepsWith = (name) => beforeApply.split('\n      - ').filter((s) => s.includes(name));
 
   check('railway.ts declares TEST_GATE_PASSPHRASE: preserve() on test only', /\bprod\s*\?\s*\{\s*\}\s*:\s*\{\s*TEST_GATE_PASSPHRASE:\s*preserve\(\)\s*\}/.test(iac) && (iac.match(/\bTEST_GATE_PASSPHRASE:/g) ?? []).length === 1);
+  check('railway.ts declares ONLINE_PAYMENTS_ENABLED: preserve() in both environments (operator-owned, a deploy never wipes it)', /^\s*ONLINE_PAYMENTS_ENABLED:\s*preserve\(\),\s*$/m.test(iac) && (iac.match(/\bONLINE_PAYMENTS_ENABLED:/g) ?? []).length === 1);
   check('railway.ts declares COOKIE_SIGNING_SECRET: preserve() in both environments', /^\s*COOKIE_SIGNING_SECRET:\s*preserve\(\),\s*$/m.test(iac));
   check('railway.ts no longer says the workflow gives test a generated domain', !/Railway-generated|up\.railway\.app/.test(iac));
   check('the server reads the gate variables (the scan above covers them)', read.has('TEST_GATE_PASSPHRASE') && read.has('COOKIE_SIGNING_SECRET'));
