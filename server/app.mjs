@@ -122,6 +122,8 @@ export async function createHandler(config, deps) {
     environment: config.environment,
     launch: config.launch,
     ...(config.metaPixelId ? { metaPixelId: config.metaPixelId } : {}),
+    // Present only when ONLINE_PAYMENTS_ENABLED=true; absent = dormant (today's site, byte for byte).
+    ...(config.onlinePayments ? { onlinePayments: true } : {}),
   });
 
   return async function handle(req, res) {

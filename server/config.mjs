@@ -14,6 +14,7 @@ import { gateSettings } from './testGate.mjs';
  * @property {string|undefined} clerkJwtKey
  * @property {string|undefined} clerkPublishableKey
  * @property {string|null} metaPixelId
+ * @property {boolean} onlinePayments   ONLINE_PAYMENTS_ENABLED is exactly "true": the website offers "Pagar en línea"
  * @property {string[]} authorizedParties origins a session token may have been issued to (its `azp`)
  * @property {number} proxyBodyLimit
  * @property {number} webhookBodyLimit
@@ -63,6 +64,10 @@ export function loadConfig(env = process.env) {
   // The public website's Meta Pixel, served to the browser; unset means no tracking.
   const metaPixelId = (env.META_PIXEL_ID ?? '').trim() || null;
   if (metaPixelId && !/^\d{10,20}$/.test(metaPixelId)) problems.push('META_PIXEL_ID must be the Pixel\'s numeric id');
+
+  // Online payments (Wompi through Company OS): offered to customers only when this is exactly the string "true". Unset, empty
+  // or anything else = dormant: the browser never offers it and never calls the booking or checkout routes for it.
+  const onlinePayments = env.ONLINE_PAYMENTS_ENABLED === 'true';
 
   // The website's signed-out reads (lane F): a Company OS read service identity, created by the operator per environment.
   const companyOsReadToken = (env.COMPANY_OS_READ_TOKEN ?? '').trim() || null;
@@ -123,6 +128,7 @@ export function loadConfig(env = process.env) {
     clerkJwtKey,
     clerkPublishableKey,
     metaPixelId,
+    onlinePayments,
     authorizedParties,
     proxyBodyLimit: int(env.PROXY_BODY_LIMIT_BYTES, 10 * 1024 * 1024),
     webhookBodyLimit: int(env.WEBHOOK_BODY_LIMIT_BYTES, 1024 * 1024),

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { loadAppConfig } from '../../../auth/appConfig';
 import { CosError, errorCode, type CosPort } from '../../transfers/launch/cos';
 import { BOOKING_REFUSALS, refusalCode } from './refusals';
 import { isAffiliateOnly, rowOnDay, type ProductRow } from '../../products/launch/productMaster';
@@ -140,9 +141,33 @@ export function resetOnlineOff(store: Store | null = session()): void {
   try { store?.removeItem(OFF_KEY); } catch { /* ignore */ }
   for (const l of listeners) l();
 }
-/** True while the button may be offered: online payment has not been refused as off in this session. */
+// ---------------------------------------------------------------------------------------------
+// The deployment's switch: the server's ONLINE_PAYMENTS_ENABLED=true, read from /app-config.json. Off until it says true.
+// ---------------------------------------------------------------------------------------------
+
+let enabled = false;
+let flagLoad: Promise<boolean> | null = null;
+/** Reads the switch once (cached); a failed read means off, and is tried again next time. */
+export function onlinePaymentsEnabled(): Promise<boolean> {
+  if (!flagLoad) {
+    flagLoad = Promise.resolve().then(() => loadAppConfig()).then((c) => c.onlinePayments === true, () => false).then((on) => {
+      const changed = on !== enabled; enabled = on;
+      if (!on) flagLoad = null;
+      if (changed) for (const l of listeners) l();
+      return on;
+    });
+  }
+  return flagLoad;
+}
+/** For tests: the switch as if the config said so. */
+export function setOnlinePaymentsForTest(on: boolean): void { enabled = on; flagLoad = Promise.resolve(on); for (const l of listeners) l(); }
+const flagOn = (): boolean => enabled;
+function subscribeFlag(l: () => void): () => void { listeners.add(l); void onlinePaymentsEnabled(); return () => { listeners.delete(l); }; }
+/** True while the option may be offered: the deployment turned online payments on, and Company OS has not said it is off here. */
 export function useOnlineAvailable(): boolean {
-  return !useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l); }; }, onlineKnownOff, () => false);
+  const on = useSyncExternalStore(subscribeFlag, flagOn, () => false);
+  const off = useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l); }; }, onlineKnownOff, () => false);
+  return on && !off;
 }
 
 // ---------------------------------------------------------------------------------------------

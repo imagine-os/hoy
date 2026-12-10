@@ -19,6 +19,7 @@ try {
 export { holdView, holdMethodOf, holdMinutesFor, serverPaymentStatus } from './src/modules/customer/booking/serverBooking';
 export { BOOKING_POLICY_DEFAULTS } from './src/modules/customer/booking/bookingPolicy';
 export { bookingStrings } from './src/modules/customer/booking/strings';
+export { parseAppConfig } from './src/auth/appConfig';
 export { payHold } from './src/modules/transfers/launch/TransferPayPage';`, resolveDir: process.cwd() },
     bundle: true, platform: 'node', format: 'esm', outfile: file, logLevel: 'silent', jsx: 'automatic',
     loader: { '.css': 'empty', '.svg': 'dataurl', '.png': 'dataurl', '.webp': 'dataurl', '.jpg': 'dataurl' },
@@ -228,12 +229,36 @@ export { payHold } from './src/modules/transfers/launch/TransferPayPage';`, reso
       'customer.srv.hold.explain.online', 'customer.srv.method.online', 'customer.srv.cta.online', 'customer.online.cta', 'customer.online.how', 'customer.online.pay.holdNote']) assert.ok(es(k) && en(k), k);
     assert.match(es('customer.srv.hold.running.online'), /en línea/);
   });
+  // --- the deployment's switch
+  const cfg = { tenant: 'hoy', apiBase: '/api/cos', clerkPublishableKey: 'pk_test_ZXhhbXBsZS5jbGVyay5hY2NvdW50cy5kZXYk', environment: 'test' };
+  await test('app config: onlinePayments is read only when it is exactly true; absent or anything else leaves it out', () => {
+    assert.equal('onlinePayments' in O.parseAppConfig(cfg), false);
+    for (const v of [false, 'true', 1, null, 'yes']) assert.equal('onlinePayments' in O.parseAppConfig({ ...cfg, onlinePayments: v }), false, String(v));
+    assert.equal(O.parseAppConfig({ ...cfg, onlinePayments: true }).onlinePayments, true);
+  });
+  await test('the switch is off by default (no config, failed read), and on only when the server says so', async () => {
+    assert.equal(await O.onlinePaymentsEnabled(), false, 'no document, no config: off');
+    globalThis.document = { baseURI: 'http://hoy.test/' };
+    const answer = (body) => async () => ({ ok: true, json: async () => body });
+    globalThis.fetch = answer({ ...cfg });
+    assert.equal(await O.onlinePaymentsEnabled(), false, 'config without the key: off');
+    // a config already read is cached by the app; a fresh module instance would read the new answer
+    const f2 = join(dir, 'online2.mjs');
+    await build({ stdin: { contents: "export * from './src/modules/customer/booking/onlinePayment';", resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'esm', outfile: f2, logLevel: 'silent', jsx: 'automatic', loader: { '.css': 'empty' } });
+    globalThis.fetch = answer({ ...cfg, onlinePayments: true });
+    const P = await import(pathToFileURL(f2));
+    assert.equal(await P.onlinePaymentsEnabled(), true);
+    delete globalThis.document;
+  });
+
   // The hook and the page are React; their rules are pinned in the source (no browser here).
   const { readFile } = await import('node:fs/promises');
   const hook = await readFile('src/modules/customer/booking/useOnlineCheckout.ts', 'utf8');
   const page = await readFile('src/modules/customer/pages/PayReturnPage.tsx', 'utf8');
   await test('the checkout hook resumes the hold it made (never books twice) and resets on pageshow persisted', () => {
     assert.match(hook, /input\.bookingId \?\? created\.current/);
+    assert.match(hook, /await onlinePaymentsEnabled\(\)\)\) throw new CosError\('online_payment_off'/);
+    assert.ok(hook.indexOf('onlinePaymentsEnabled()') < hook.indexOf('input.makeBooking()'), 'the switch is checked before any booking is made');
     assert.match(hook, /created\.current = bookingId/);
     assert.match(hook, /'pageshow'/);
     assert.match(hook, /e\.persisted/);
